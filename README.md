@@ -24,4 +24,5 @@ Locally: `pip install -r requirements.txt`, then `python src/pipeline.py`.
 | 2a Cleaning (splits written and hashed) | done |
 | 2b Transformation | done |
 | 2c Feature selection | done |
-| 3 Modeling | in review |
+| 3 Modeling | done |
+| 4 Testing (held-out 2024, 2025 W1-11; recommendation tool) | in review |

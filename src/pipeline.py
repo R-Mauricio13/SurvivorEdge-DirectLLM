@@ -971,9 +971,357 @@ def run_stage3(show: bool = True) -> dict:
         print("\nFinal spec:", json.dumps(final_spec), "\n", coefs.round(4).to_string(index=False))
     return out
 
+
+# ====================================================================== Stage 4
+
+import hashlib
+import recommend as R
+
+PROTOCOL_FILE = ev.ROOT / "docs" / "stage4_protocol.md"
+PROTOCOL_SHA256 = "eec6f1b211fb19e3186f5b0dc974b3f54aabd05f369aa4a2a54b0c47192af2d6"
+TEST_SPLITS = {"test_2024": "S4-01", "test_2025_w01_11": "S4-02"}
+FIGS_4 = ev.RESULTS / "figures" / "stage4"
+
+
+def _protocol_hash() -> str:
+    """SHA-256 of the protocol with line endings normalized to LF (a Windows checkout may add CR)."""
+    return hashlib.sha256(PROTOCOL_FILE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _week_rmse(d: pd.DataFrame, col: str) -> pd.Series:
+    return d.groupby(WEEK_KEY)[[col, ev.TARGET]].apply(lambda w: float(np.sqrt(((w[col] - w[ev.TARGET]) ** 2).mean())))
+
+
+WEEK_KEY = ["season", "week"]
+
+
+def score_split(name: str, rows: pd.DataFrame, base_model, final_model, games: pd.DataFrame) -> dict:
+    """Score one evaluation split: metrics vs baseline with CIs, per-week RMSE, recommendations."""
+    d = rows.copy()
+    d["pred_baseline"] = base_model.predict(d)
+    d["pred_final"] = final_model.predict(d)
+    base, new = ev.metrics(d, "pred_baseline"), ev.metrics(d, "pred_final")
+    ci = ev.bootstrap_diff_ci(d, "pred_baseline", "pred_final", n_boot=N_BOOT)
+    sums = d.groupby(WEEK_KEY)[["pred_baseline", "pred_final"]].sum()
+    cmp = {**ev.compare(base, new), **{c: ev.fmt_ci(ci, c[5:-5]) for c in CI_COLS}}
+    weekly = pd.DataFrame({"rmse_baseline": _week_rmse(d, "pred_baseline"),
+                           "rmse_final": _week_rmse(d, "pred_final")}).reset_index()
+    weekly["diff_rmse"] = weekly.rmse_final - weekly.rmse_baseline
+    weekly.insert(0, "split", name)
+    # Recommendations: results used only here, for evaluation.
+    d = d.merge(R.game_results(games, bs.FRANCHISE_MAP), on=["game_id", "team"], how="left", validate="one_to_one")
+    assert d.won.notna().all(), "missing game results"
+    recs = pd.DataFrame([r for _, w in d.groupby(WEEK_KEY) for r in R.evaluate_week(w, "pred_final")])
+    recs.insert(0, "split", name)
+    tv = recs[recs.picker == "tool"].reset_index(drop=True)
+    cv = recs[recs.picker == "chalk"].reset_index(drop=True)
+    diff = (tv.exante_value - cv.exante_value).to_numpy()
+    idx = np.random.default_rng(0).integers(0, len(diff), size=(N_BOOT, len(diff)))
+    lo, hi = np.percentile(diff[idx].mean(axis=1), [2.5, 97.5])
+    rec_sum = (recs.groupby("picker").agg(weeks=("week", "size"), mean_win_prob=("win_prob", "mean"),
+                                          mean_actual_share=("actual_share", "mean"),
+                                          mean_exante_value=("exante_value", "mean"), wins=("won", "sum"),
+                                          mean_realized_multiplier=("realized_multiplier", "mean"),
+                                          mean_exante_pot_multiple=("exante_pot_multiple", "mean"),
+                                          mean_realized_pot_multiple=("realized_pot_multiple", "mean"))
+               .reindex(["pot_tool", "chalk", "pot_oracle", "tool", "oracle"]).reset_index())
+    rec_sum["picker"] = rec_sum.picker.map({"pot_tool": "pot_tool (expected pot share)", "chalk": "chalk (safest)",
+                                            "pot_oracle": "pot_oracle (actual shares)",
+                                            "tool": "tool_v1 (leverage p/E, protocol)",
+                                            "oracle": "oracle_v1 (leverage, actual shares)"})
+    rec_sum.insert(0, "split", name)
+    pv = recs[recs.picker == "pot_tool"].reset_index(drop=True)
+    pdiff = (pv.exante_pot_multiple - cv.exante_pot_multiple).to_numpy()
+    plo, phi = np.percentile(pdiff[idx].mean(axis=1), [2.5, 97.5])
+    rec_cmp = {"split": name, "weeks": len(diff),
+               "pot_tool_minus_chalk_exante_pot_multiple": float(pdiff.mean()), "pot_ci_95": f"[{plo:+.4f}, {phi:+.4f}]",
+               "pot_weeks_same_pick_as_chalk": int((pv.team == cv.team).sum()),
+               "pot_tool_wins": int(pv.won.sum()), "chalk_wins": int(cv.won.sum()),
+               "v1_tool_minus_chalk_exante_value": float(diff.mean()), "v1_ci_95": f"[{lo:+.4f}, {hi:+.4f}]",
+               "v1_weeks_same_pick_as_chalk": int((tv.team == cv.team).sum()), "v1_tool_wins": int(tv.won.sum())}
+    return {"cmp": cmp, "ci": ci, "weeks_not_100": int((sums.sub(100).abs() > 1e-6).sum().sum()),
+            "weekly": weekly, "recs": recs, "rec_summary": rec_sum, "rec_cmp": rec_cmp,
+            "preds": d[["season", "week", "game_id", "team", "opponent", "win_prob", ev.TARGET,
+                        "pred_baseline", "pred_final", "won"]]}
+
+
+def _week_sums(d: pd.DataFrame, col: str) -> pd.DataFrame:
+    """Per-week sufficient statistics so RMSE, top-3 RMSE and MAE can be bootstrapped by week."""
+    d = d.assign(_e=d[col] - d[ev.TARGET], _t3=ev.top3_mask(d))
+    g = d.groupby(WEEK_KEY)
+    out = pd.DataFrame({"n": g.size(), "se": g["_e"].apply(lambda e: (e ** 2).sum()),
+                        "ae": g["_e"].apply(lambda e: e.abs().sum())})
+    t = d[d._t3].groupby(WEEK_KEY)
+    out["n3"], out["se3"] = t.size(), t["_e"].apply(lambda e: (e ** 2).sum())
+    return out
+
+
+def _boot_metrics(ws: pd.DataFrame, idx: np.ndarray) -> dict:
+    S = ws.to_numpy(float)[idx].sum(axis=1)
+    c = {k: i for i, k in enumerate(ws.columns)}
+    return {"rmse": np.sqrt(S[:, c["se"]] / S[:, c["n"]]), "top3_rmse": np.sqrt(S[:, c["se3"]] / S[:, c["n3"]]),
+            "mae": S[:, c["ae"]] / S[:, c["n"]]}
+
+
+def test_vs_tune(sets: dict[str, pd.DataFrame], ref: str = "tune_2023", n_boot: int = N_BOOT) -> dict:
+    """Compare each test split with 2023 on the same metrics, for both models.
+    gap = test - 2023 (positive = test worse). CIs resample weeks independently
+    within each split (the splits are different seasons). Also profiles how hard
+    each season is: the spread and concentration of the actual shares, and
+    RMSE relative to the spread (RMSE / SD of actual shares)."""
+    rng = np.random.default_rng(0)
+    stats = {}
+    for name, d in sets.items():
+        stats[name] = {}
+        for model, col in [("baseline (2c final)", "pred_baseline"), ("final (Stage 3)", "pred_final")]:
+            ws = _week_sums(d, col)
+            idx = rng.integers(0, len(ws), size=(n_boot, len(ws)))
+            stats[name][model] = (ev.metrics(d, col), _boot_metrics(ws, idx))
+    rows = []
+    for name in sets:
+        for model in stats[name]:
+            m, b = stats[name][model]
+            r = {"split": name, "model": model, "rmse": m["rmse"], "top3_rmse": m["top3_rmse"], "mae": m["mae"]}
+            if name != ref:
+                m0, b0 = stats[ref][model]
+                for k in ["rmse", "top3_rmse", "mae"]:
+                    gap = b[k] - b0[k]
+                    lo, hi = np.percentile(gap, [2.5, 97.5])
+                    r[f"gap_{k}_vs_2023"] = m[k] - m0[k]
+                    r[f"gap_{k}_95ci"] = f"[{lo:+.4f}, {hi:+.4f}]"
+                    r[f"gap_{k}_pct"] = 100 * (m[k] - m0[k]) / m0[k]
+            rows.append(r)
+        # Model gain (final - baseline) in this split, for comparison across splits.
+    gains = []
+    for name, d in sets.items():
+        ci = ev.bootstrap_diff_ci(d, "pred_baseline", "pred_final", n_boot=n_boot)
+        mb, mf = stats[name]["baseline (2c final)"][0], stats[name]["final (Stage 3)"][0]
+        gains.append({"split": name, **{f"gain_{k}": mf[k] - mb[k] for k in ["rmse", "top3_rmse", "mae"]},
+                      **{f"gain_{k}_95ci": ev.fmt_ci(ci, k) for k in ["rmse", "top3_rmse", "mae"]},
+                      **{f"gain_{k}_pct": 100 * (mf[k] - mb[k]) / mb[k] for k in ["rmse", "top3_rmse", "mae"]}})
+    hard = []
+    for name, d in sets.items():
+        g = d.groupby(WEEK_KEY)[ev.TARGET]
+        sd = float(d[ev.TARGET].std(ddof=0))
+        hard.append({"split": name, "weeks": d.groupby(WEEK_KEY).ngroups, "rows": len(d),
+                     "sd_actual_share": sd, "median_top_share": float(g.max().median()),
+                     "mean_top3_share_sum": float(g.apply(lambda x: x.nlargest(3).sum()).mean()),
+                     "share_of_rows_below_1pct": float((d[ev.TARGET] < 1).mean()),
+                     "rmse_over_sd_baseline": stats[name]["baseline (2c final)"][0]["rmse"] / sd,
+                     "rmse_over_sd_final": stats[name]["final (Stage 3)"][0]["rmse"] / sd})
+    return {"metrics": pd.DataFrame(rows), "gains": pd.DataFrame(gains), "difficulty": pd.DataFrame(hard)}
+
+
+def worst_errors(preds: pd.DataFrame, games: pd.DataFrame, n: int = 10) -> dict:
+    """The n largest team-week errors of the final model on the test splits, with
+    context for explaining them. Opponent records use only games before that week
+    (to date) or the previous season. Diagnostic only: test findings are not used
+    to change the model (D4-06)."""
+    res = R.game_results(games, bs.FRANCHISE_MAP).merge(games[["game_id", "season", "week", "home_score"]],
+                                                        on="game_id")
+    res = res[res.home_score.notna()]
+    def rec(r):
+        return f"{int(r.won.sum())}-{int(len(r) - r.won.sum())}"
+    d = preds.copy()
+    d["error"] = d.pred_final - d[ev.TARGET]
+    k = d.groupby(WEEK_KEY)
+    d["actual_rank"] = k[ev.TARGET].rank(ascending=False, method="min").astype(int)
+    d["pred_rank"] = k["pred_final"].rank(ascending=False, method="min").astype(int)
+    d["win_prob_rank"] = k["win_prob"].rank(ascending=False, method="min").astype(int)
+    d["opp_prev_season_win_pct"] = [res[(res.season == s - 1) & (res.team == t)].won.mean()
+                                    for s, t in zip(d.season, d.opponent)]
+    w = d.loc[d.error.abs().sort_values(ascending=False).index[:n]].copy()
+    g = games.set_index("game_id")
+    w["weekday"] = w.game_id.map(g.weekday)
+    w["gametime"] = w.game_id.map(g.gametime)
+    w["opp_record_to_date"] = [rec(res[(res.season == s) & (res.team == t) & (res.week < wk)])
+                               for s, wk, t in zip(w.season, w.week, w.opponent)]
+    w["opp_prev_season"] = [rec(res[(res.season == s - 1) & (res.team == t)]) for s, t in zip(w.season, w.opponent)]
+    w["team_prev_season"] = [rec(res[(res.season == s - 1) & (res.team == t)]) for s, t in zip(w.season, w.team)]
+    w["pool_top_pick"] = [d[(d.season == s) & (d.week == wk)].nlargest(1, ev.TARGET).team.iloc[0]
+                          for s, wk in zip(w.season, w.week)]
+    w["model_top_pick"] = [d[(d.season == s) & (d.week == wk)].nlargest(1, "pred_final").team.iloc[0]
+                           for s, wk in zip(w.season, w.week)]
+    w = w[["season", "week", "team", "opponent", "weekday", "gametime", "win_prob", "win_prob_rank",
+           ev.TARGET, "pred_final", "pred_baseline", "error", "actual_rank", "pred_rank", "pool_top_pick",
+           "model_top_pick", "opp_record_to_date", "opp_prev_season", "team_prev_season", "won"]]
+    share = float((w.error ** 2).sum() / (d.error ** 2).sum())
+    fav = d[d.win_prob >= 0.65]
+    bins = (fav.groupby(pd.cut(fav.opp_prev_season_win_pct, [0, 0.35, 0.55, 1]), observed=True).error
+            .agg(rows="size", mean_error="mean").reset_index().rename(columns={"opp_prev_season_win_pct": "opp_prev_win_pct_bin"}))
+    bins["opp_prev_win_pct_bin"] = bins.opp_prev_win_pct_bin.astype(str)
+    return {"worst": w.reset_index(drop=True), "share_of_squared_error": share, "rows": len(d),
+            "opp_strength_bins": bins, "corr_error_opp_prev": float(fav.error.corr(fav.opp_prev_season_win_pct))}
+
+
+def worked_example(season: int = 2023, week: int = 5, pool_size: int = R.DEFAULT_POOL_SIZE) -> dict:
+    """Worked example of the expected-pot-share ranking on one TUNING week (2023 W5):
+    the full ranking with predicted shares, and the two leading picks decomposed by
+    whether the other one wins or loses."""
+    tr, tu = load_train_tune_2c()
+    spec = json.loads(FINAL_MODEL_FILE.read_text())["spec"]
+    games, _ = bs.load_raw()
+    d = tu[(tu.season == season) & (tu.week == week)].copy()
+    d["pred_share"] = make_model(spec).fit(tr).predict(tu).loc[d.index]
+    d = d.merge(R.game_results(games, bs.FRANCHISE_MAP), on=["game_id", "team"])
+    ranking = R.pot_share_table(d, "pred_share", pool_size=pool_size)
+    gm, bits, prob, field = R._outcomes(d, "pred_share", "win_prob")
+    N = pool_size
+
+    def wins(team):
+        k = gm.index[(gm.team == team) | (gm.opponent == team)][0]
+        return bits[:, k] if gm.loc[k, "team"] == team else ~bits[:, k]
+
+    a, b = ranking.team.iloc[0], ranking.sort_values("win_prob", ascending=False).team.iloc[0]
+    if a == b:
+        b = ranking.team.iloc[1]
+    rows = []
+    for pick, other in [(a, b), (b, a)]:
+        wp, wo = wins(pick), wins(other)
+        for label, m in [(f"{other} wins", wp & wo), (f"{other} loses", wp & ~wo), ("all outcomes", wp)]:
+            pm = prob[m].sum()
+            rows.append({"pick": pick, "case (given the pick wins)": label, "probability": pm,
+                         "expected_field_survival": (prob[m] * field[m]).sum() / pm,
+                         "pot_multiple_in_case": (N + 1) * (prob[m] / (N * field[m] + 1)).sum() / pm,
+                         "contribution_to_pot_multiple": (N + 1) * (prob[m] / (N * field[m] + 1)).sum()})
+    decomp = pd.DataFrame(rows)
+    actual = R.pot_share_table(d, "normalized_pick_pct", pool_size=pool_size)
+    after = d[d.team.isin([a, b])][["team", "opponent", "win_prob", "pred_share", "normalized_pick_pct", "won"]]
+    after["pot_multiple_with_actual_shares"] = after.team.map(actual.set_index("team").pot_multiple)
+    return {"ranking": ranking, "decomposition": decomp, "after": after.reset_index(drop=True),
+            "games": int(len(gm)), "outcomes": int(2 ** len(gm)), "pool_size": N,
+            "actual_top": actual.team.iloc[0],
+            "actual_field_survival": float((d.normalized_pick_pct * d.won).sum() / 100)}
+
+
+def run_stage4(show: bool = True, splits: dict | None = None, log: bool = True) -> dict:
+    """Score the held-out test splits once with the Stage 3 final model and the Stage 2c
+    baseline, both fit on 2010-2022 only. `splits`/`log` exist only to dry-run the code
+    on tune_2023 before the test splits are read."""
+    splits = TEST_SPLITS if splits is None else splits
+    h = _protocol_hash()
+    if h != PROTOCOL_SHA256:
+        raise ValueError(f"docs/stage4_protocol.md changed after it was fixed: {h}")
+    games, picks = bs.load_raw()
+    tr = load_train_tune_2c()[0]
+    spec = json.loads(FINAL_MODEL_FILE.read_text())["spec"]
+    B0 = {"kind": "ridge_log", "columns": final_2c_columns(), "params": {"alpha": 0.0}}
+    t0 = _time.perf_counter()
+    final_model = make_model(spec).fit(tr)
+    final_secs = _time.perf_counter() - t0
+    base_model = make_model(B0).fit(tr)
+
+    # Sanity: the refit models reproduce their 2023 scores before any test split is read.
+    tu = load_train_tune_2c()[1]
+    chk = {"final": ev.metrics(tu.assign(p=final_model.predict(tu)), "p")["rmse"],
+           "baseline": ev.metrics(tu.assign(p=base_model.predict(tu)), "p")["rmse"]}
+    assert round(chk["final"], 4) == 3.8123 and round(chk["baseline"], 4) == 4.9140, chk
+    tu_scored = tu.assign(pred_baseline=base_model.predict(tu), pred_final=final_model.predict(tu))
+
+    out = {"protocol_sha256": h, "final_train_seconds": final_secs, "splits": {}}
+    for name, sid in splits.items():
+        rows = F.add_all_features(bs.load_split(name), games, picks, bs.FRANCHISE_MAP)
+        r = score_split(name, rows, base_model, final_model, games)
+        out["splits"][name] = r
+        if log:
+            notes = (f"held-out test, scored once; both models fit on 2010-2022; baseline = Stage 2c final; "
+                     f"final = Stage 3 spec {json.dumps(spec['params'])}; CI = week-level bootstrap ({N_BOOT}); "
+                     f"protocol sha256 {h[:12]}")
+            cmp = {**r["cmp"], "configs_tried": 1, "train_seconds": round(final_secs, 3)}
+            out["log"] = ev.log_result(sid, "4 testing", f"Final model vs Stage 2c final on {name}", name, cmp,
+                                       kept="Y (final)", notes=notes)
+    if not log:
+        return out
+
+    S = out["splits"]
+    comp = pd.DataFrame([{"split": n, **{k: r["cmp"][k] for k in CMP_COLS + CI_COLS + ["eval_rows", "eval_weeks"]},
+                          "weeks_not_100": r["weeks_not_100"]} for n, r in S.items()])
+    weekly = pd.concat([r["weekly"] for r in S.values()], ignore_index=True)
+    recs = pd.concat([r["recs"] for r in S.values()], ignore_index=True)
+    rec_sum = pd.concat([r["rec_summary"] for r in S.values()], ignore_index=True)
+    rec_cmp = pd.DataFrame([r["rec_cmp"] for r in S.values()])
+    ev.save_table(comp, "stage4_test_results")
+    ev.save_table(weekly, "stage4_weekly_rmse")
+    ev.save_table(recs, "stage4_recommendations_by_week")
+    ev.save_table(rec_sum, "stage4_recommendation_summary")
+    ev.save_table(rec_cmp, "stage4_recommendation_tool_vs_chalk")
+    for n, r in S.items():
+        r["preds"].to_csv(ev.PREDICTIONS / f"stage4_{n}.csv", index=False)
+    tvt = test_vs_tune({"tune_2023": tu_scored, **{n: r["preds"] for n, r in S.items()}})
+    ev.save_table(tvt["metrics"], "stage4_test_vs_2023_metrics")
+    ev.save_table(tvt["gains"], "stage4_test_vs_2023_model_gain")
+    ev.save_table(tvt["difficulty"], "stage4_test_vs_2023_difficulty")
+    # Season-by-season range from Stage 3 (fit on seasons < s): where do the test scores sit?
+    stab = pd.read_csv(ev.TABLES / "stage3_stability_by_season.csv")
+    rng_tbl = pd.DataFrame([{"model": "baseline (2c final)", "min": stab.baseline_rmse.min(),
+                             "median": stab.baseline_rmse.median(), "max": stab.baseline_rmse.max()},
+                            {"model": "final (Stage 3)", "min": stab.new_rmse.min(),
+                             "median": stab.new_rmse.median(), "max": stab.new_rmse.max()}])
+    ev.save_table(rng_tbl, "stage4_rmse_range_2014_2023")
+    we = worst_errors(pd.concat([r["preds"] for r in S.values()], ignore_index=True), games)
+    ev.save_table(we["worst"], "stage4_worst_errors")
+    ev.save_table(we["opp_strength_bins"], "stage4_error_by_opponent_strength")
+    out["worst_errors"] = we
+    wx = worked_example()
+    ev.save_table(wx["ranking"], "stage4_worked_example_2023_w5_ranking")
+    ev.save_table(wx["decomposition"], "stage4_worked_example_2023_w5_decomposition")
+    ev.save_table(wx["after"], "stage4_worked_example_2023_w5_outcome")
+    out["worked_example"] = wx
+    out["test_vs_2023"] = {**tvt, "range_2014_2023": rng_tbl}
+
+    FIGS_4.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(2, 2, figsize=(15, 8.5))
+    for k, (n, r) in enumerate(S.items()):
+        w = r["weekly"]
+        ax[0, k].plot(w.week, w.rmse_baseline, marker="o", color="#C44E52", label="Stage 2c final (baseline)")
+        ax[0, k].plot(w.week, w.rmse_final, marker="o", color="#4C72B0", label="Stage 3 final")
+        ax[0, k].set(title=f"{n}: RMSE by week", xlabel="week", ylabel="RMSE (pp)")
+        ax[0, k].legend()
+        p = r["preds"]
+        ax[1, k].scatter(p[ev.TARGET], p.pred_baseline, s=8, alpha=0.35, color="#C44E52", label="baseline")
+        ax[1, k].scatter(p[ev.TARGET], p.pred_final, s=8, alpha=0.5, color="#4C72B0", label="final")
+        m = float(p[[ev.TARGET, "pred_final"]].max().max()) + 2
+        ax[1, k].plot([0, m], [0, m], color="black", lw=0.8)
+        ax[1, k].set(title=f"{n}: predicted vs actual share", xlabel="actual %", ylabel="predicted %")
+        ax[1, k].legend()
+    fig.tight_layout()
+    fig.savefig(FIGS_4 / "test_results.png", dpi=110)
+    plt.close(fig)
+    out.update({"comparison": comp, "weekly": weekly, "recommendations": recs, "rec_summary": rec_sum,
+                "rec_cmp": rec_cmp})
+    if show:
+        pd.set_option("display.width", 260, "display.max_colwidth", 60)
+        print(f"Protocol sha256 {h} (matches the value fixed before testing)")
+        print(f"Refit check on 2023: final {chk['final']:.4f}, baseline {chk['baseline']:.4f}")
+        print("\n== Held-out test: Stage 3 final vs Stage 2c final (both fit on 2010-2022) ==\n",
+              ev._fmt(comp).to_string(index=False))
+        print("\n== RMSE by week ==\n", ev._fmt(weekly).to_string(index=False))
+        print("\n== Recommendation tool: summary per picker ==\n", rec_sum.round(4).to_string(index=False))
+        print("\n== Tool vs chalk (ex-ante value with actual shares) ==\n", rec_cmp.round(4).to_string(index=False))
+        print("\n== Test vs 2023, same metrics (gap = test - 2023; CI resamples weeks within each split) ==\n",
+              ev._fmt(tvt["metrics"]).to_string(index=False))
+        print("\n== Model gain (final - baseline) per split ==\n", ev._fmt(tvt["gains"]).to_string(index=False))
+        print("\n== How hard each season is ==\n", tvt["difficulty"].round(4).to_string(index=False))
+        print("\n== RMSE range over seasons 2014-2023 (Stage 3 check, fit on seasons < s) ==\n",
+              rng_tbl.round(4).to_string(index=False))
+        print(f"\n== 10 worst team-week errors of the final model on the test sets "
+              f"({we['share_of_squared_error']:.1%} of test squared error, {we['rows']} rows) ==\n",
+              we["worst"].round(3).to_string(index=False))
+        print(f"\nFavourites (win_prob >= 0.65): error by opponent's previous-season win % "
+              f"(corr {we['corr_error_opp_prev']:+.3f}; error = predicted - actual)\n",
+              we["opp_strength_bins"].round(3).to_string(index=False))
+        print(f"\n== Worked example, 2023 W5 (tuning week): {wx['games']} games, {wx['outcomes']:,} outcomes, "
+              f"pool of {wx['pool_size']} other entries ==\n", wx["ranking"].head(6).round(4).to_string(index=False))
+        print("\n", wx["decomposition"].round(4).to_string(index=False))
+        print("\n", wx["after"].round(4).to_string(index=False),
+              f"\n actual field survival {wx['actual_field_survival']:.3f}; best pick with actual shares: {wx['actual_top']}")
+        print("\n== Picks by week ==\n", recs.pivot_table(index=["split", "week"], columns="picker", values="team",
+                                                             aggfunc="first").to_string())
+    return out
+
 if __name__ == "__main__":
     import sys
-    stages = sys.argv[1:] or ["1", "2a", "2b", "2c", "3"]
+    stages = sys.argv[1:] or ["1", "2a", "2b", "2c", "3", "4"]
     if "1" in stages:
         run_stage1()
     if "2a" in stages:
@@ -984,3 +1332,5 @@ if __name__ == "__main__":
         run_stage2c()
     if "3" in stages:
         run_stage3()
+    if "4" in stages:
+        run_stage4()
