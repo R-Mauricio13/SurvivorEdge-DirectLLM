@@ -1,0 +1,2 @@
+step_id,stage,change,eval_set,eval_rows,baseline_rmse,new_rmse,diff_rmse,baseline_top3_rmse,new_top3_rmse,diff_top3_rmse,baseline_mae,new_mae,diff_mae,kept,notes
+S1-01,1 integration,"Map all team codes to current franchise codes in both files (OAK->LV, SD->LAC, STL/LAR->LA, WSH->WAS) before join",tuning 2023,544,6.326332183482413,6.321512387263063,-0.0048197962193503585,18.144584867075025,18.12418119148993,-0.020403675585093595,3.2422441034649636,3.238412103885882,-0.0038319995790816463,Y,baseline model OLS on raw moneylines + home flag; trained 2010-2022

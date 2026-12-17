@@ -1,0 +1,4 @@
+variant,train_rows_fit,train_rows_null_ml,rmse,top3_rmse,mae,rows,weeks
+baseline: join on raw codes,6601,2,6.326332183482413,18.144584867075025,3.2422441034649636,544,18
+"earlier proposal: Yahoo LAR->LA, WSH->WAS only",6715,2,6.321512387263063,18.12418119148993,3.238412103885882,544,18
+"new: all codes -> current franchise code, both files",6715,2,6.321512387263063,18.12418119148993,3.238412103885882,544,18
