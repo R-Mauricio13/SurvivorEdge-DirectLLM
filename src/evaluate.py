@@ -68,19 +68,59 @@ def compare(base: dict, new: dict) -> dict:
     }
 
 
+def bootstrap_diff_ci(df: pd.DataFrame, base_col: str, new_col: str, n_boot: int = 2000,
+                      seed: int = 0, level: float = 0.95) -> dict:
+    """Week-level bootstrap of diff = metric(new) - metric(baseline) on the same rows.
+    Resamples whole (season, week) blocks with replacement, so the within-week
+    dependence (shares sum to 100) is kept. Top-3 rows are fixed per week by
+    actual share, as in metrics()."""
+    d = df.assign(_e_new=df[new_col] - df[TARGET], _e_base=df[base_col] - df[TARGET], _top3=top3_mask(df))
+    g = d.groupby(["season", "week"], sort=False)
+    per = pd.DataFrame({
+        "n": g.size(),
+        "se_new": g["_e_new"].apply(lambda e: (e ** 2).sum()), "se_base": g["_e_base"].apply(lambda e: (e ** 2).sum()),
+        "ae_new": g["_e_new"].apply(lambda e: e.abs().sum()), "ae_base": g["_e_base"].apply(lambda e: e.abs().sum()),
+    })
+    t = d[d._top3].groupby(["season", "week"], sort=False)
+    per["n3"] = t.size()
+    per["se3_new"] = t["_e_new"].apply(lambda e: (e ** 2).sum())
+    per["se3_base"] = t["_e_base"].apply(lambda e: (e ** 2).sum())
+    A = per.to_numpy(float)
+    cols = {c: i for i, c in enumerate(per.columns)}
+    idx = np.random.default_rng(seed).integers(0, len(A), size=(n_boot, len(A)))
+    S = A[idx].sum(axis=1)                                   # (n_boot, n_cols)
+    f = lambda c: S[:, cols[c]]
+    diffs = {"rmse": np.sqrt(f("se_new") / f("n")) - np.sqrt(f("se_base") / f("n")),
+             "top3_rmse": np.sqrt(f("se3_new") / f("n3")) - np.sqrt(f("se3_base") / f("n3")),
+             "mae": f("ae_new") / f("n") - f("ae_base") / f("n")}
+    lo, hi = (1 - level) / 2 * 100, (1 + level) / 2 * 100
+    out = {}
+    for k, v in diffs.items():
+        out[f"diff_{k}_ci_low"], out[f"diff_{k}_ci_high"] = np.percentile(v, [lo, hi])
+    out["n_boot"] = n_boot
+    return out
+
+
+def fmt_ci(r: dict, metric: str) -> str:
+    return f"[{r[f'diff_{metric}_ci_low']:+.4f}, {r[f'diff_{metric}_ci_high']:+.4f}]"
+
+
 # ---------------------------------------------------------------- logging
 
 LOG_COLS = ["step_id", "stage", "change", "eval_set", "eval_rows",
             "baseline_rmse", "new_rmse", "diff_rmse",
             "baseline_top3_rmse", "new_top3_rmse", "diff_top3_rmse",
-            "baseline_mae", "new_mae", "diff_mae", "kept", "notes"]
+            "baseline_mae", "new_mae", "diff_mae",
+            "diff_rmse_95ci", "diff_top3_rmse_95ci", "diff_mae_95ci", "configs_tried", "train_seconds",
+            "kept", "notes"]
 
 
 def _fmt(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     for c in out.columns:
         if pd.api.types.is_float_dtype(out[c]):
-            out[c] = out[c].map(lambda v: "" if pd.isna(v) else f"{v:+.4f}" if c.startswith("diff") else f"{v:.4f}")
+            out[c] = out[c].map(lambda v: "" if pd.isna(v) else f"{int(v)}" if c == "configs_tried"
+                                else f"{v:+.4f}" if c.startswith("diff") else f"{v:.4f}")
     return out
 
 
@@ -113,7 +153,9 @@ def log_result(step_id: str, stage: str, change: str, eval_set: str, cmp: dict,
     log.to_csv(LOG_CSV, index=False)
     header = ("# Results log\n\nOne row per data-preparation step or model change. RMSE, top-3 RMSE "
               "and MAE are in percentage points on the named evaluation rows; "
-              "diff = new - baseline (negative is an improvement). "
+              "diff = new - baseline (negative is an improvement). From Stage 3 on, each row also gives the "
+              "week-level bootstrap 95% CI of each diff, the number of configs tried, and the training "
+              "time in seconds of the chosen config. "
               "Source of truth: results_log.csv (written by src/evaluate.py).\n\n")
     LOG_MD.write_text(header + to_markdown(log))
     return log

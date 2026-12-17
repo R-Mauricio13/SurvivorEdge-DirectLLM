@@ -1,0 +1,32 @@
+{
+  "spec": {
+    "kind": "softmax",
+    "columns": [
+      "win_prob",
+      "week_rank",
+      "win_logit_week_z",
+      "prior_share",
+      "prior_max_share"
+    ],
+    "params": {
+      "loss": "se",
+      "alpha": 0.01,
+      "half_life": 2,
+      "temperature": null
+    }
+  },
+  "train_seasons": [
+    2010,
+    2022
+  ],
+  "target": "normalized_pick_pct",
+  "tuning_2023": {
+    "rmse": 3.812307896592511,
+    "top3_rmse": 10.041141153456056,
+    "mae": 1.6931322917169733,
+    "rows": 544,
+    "weeks": 18
+  },
+  "chosen_in": "Stage 3 (run_stage3): best of the 120-config linear-softmax grid on 2023",
+  "note": "Stage 4 refits this spec on train_2010_2022 and predicts the test splits."
+}

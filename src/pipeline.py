@@ -723,9 +723,257 @@ def run_stage2c(show: bool = True) -> dict:
         print("\n== Final coefficients ==\n", coefs.round(4).to_string(index=False))
     return out
 
+
+# ====================================================================== Stage 3
+
+import json
+import time as _time
+from models import RidgeLogModel, SoftmaxShareModel, TreeLogModel
+
+FIGS_3 = ev.RESULTS / "figures" / "stage3"
+FINAL_MODEL_FILE = ev.RESULTS / "final_model.json"
+
+
+def final_2c_columns() -> list[str]:
+    """The Stage 2c final feature set, read from its saved table (so Stage 3 runs
+    without re-running 2c)."""
+    t = pd.read_csv(ev.TABLES / "stage2c_final_vs_2b.csv")
+    return t.loc[t.model == "2c final", "features"].iloc[0].split(", ")
+
+
+def make_model(spec: dict):
+    kind, cols = spec["kind"], spec["columns"]
+    p = dict(spec.get("params", {}))
+    if kind == "ridge_log":
+        return RidgeLogModel(cols, **p)
+    if kind == "softmax":
+        return SoftmaxShareModel(cols, **p)
+    if kind in ("hgb", "rf"):
+        return TreeLogModel(cols, kind=kind, **p)
+    raise ValueError(kind)
+
+
+def fit_predict(spec: dict, train: pd.DataFrame, rows: pd.DataFrame) -> pd.Series:
+    return make_model(spec).fit(train).predict(rows)
+
+
+N_BOOT = 2000
+CMP_COLS = ["baseline_rmse", "new_rmse", "diff_rmse", "baseline_top3_rmse", "new_top3_rmse", "diff_top3_rmse",
+            "baseline_mae", "new_mae", "diff_mae"]
+CI_COLS = ["diff_rmse_95ci", "diff_top3_rmse_95ci", "diff_mae_95ci"]
+
+# Model 1 grid (user-approved): loss x L2 x recency half-life x temperature.
+SOFTMAX_GRID = {"loss": ["se", "ce"], "alpha": [0.0, 0.001, 0.01, 0.1, 1.0],
+                "half_life": [2, 3, 4, 6, 8, None], "temperature": [None, "week_top_prob"]}
+
+
+def _evaluate(spec: dict, tr: pd.DataFrame, rows: pd.DataFrame, base_pred: pd.Series, base: dict) -> dict:
+    """Fit, time, score, compare with the baseline on the same rows, and bootstrap the diff by week."""
+    t0 = _time.perf_counter()
+    m = make_model(spec).fit(tr)
+    secs = _time.perf_counter() - t0
+    p = m.predict(rows)
+    sc = ev.metrics(rows.assign(pred=p), "pred")
+    ci = ev.bootstrap_diff_ci(rows.assign(base=base_pred, new=p), "base", "new", n_boot=N_BOOT)
+    week_sums = p.groupby([rows.season, rows.week]).sum()
+    return {**ev.compare(base, sc), **{c: ev.fmt_ci(ci, c[5:-5]) for c in CI_COLS},
+            **{k: v for k, v in ci.items() if k.endswith(("_low", "_high"))},
+            "weeks_not_100": int((week_sums.sub(100).abs() > 1e-6).sum()), "train_seconds": secs,
+            "_pred": p, "_model": m, "_spec": spec}
+
+
+def _best(results: list[dict]) -> dict:
+    return min(results, key=lambda r: (r["new_rmse"], r["new_top3_rmse"]))
+
+
+def _row(step_id: str, label: str, reason: str, best: dict, results: list[dict], kept: str) -> dict:
+    return {"step_id": step_id, "change": label, "reason": reason,
+            **{k: best[k] for k in CMP_COLS + CI_COLS}, "eval_rows": best["eval_rows"],
+            "configs_tried": len(results), "train_seconds": best["train_seconds"],
+            "grid_train_seconds": sum(r["train_seconds"] for r in results), "kept": kept,
+            "spec": json.dumps({k: v for k, v in best["_spec"].items() if k != "columns"})}
+
+
+def run_stage3(show: bool = True) -> dict:
+    tr, tu = load_train_tune_2c()
+    base_cols = final_2c_columns()
+    wk_cols = base_cols + F.STAGE3_ADDED
+    sm_cols = [c for c in base_cols if c != "week_num"]   # week_num is constant within a week: cancels in a softmax
+    games, picks = bs.load_raw()
+
+    # Timing audit of the features Stage 3 adds (same test as 2c).
+    rows = pd.concat([bs.load_split("train_2010_2022"), bs.load_split("tune_2023")], ignore_index=True)
+    audit = F.timing_audit(rows, games, picks, bs.FRANCHISE_MAP, AUDIT_CUTOFFS[:6],
+                           features=F.STAGE3_ADDED + ["week_top_prob"])
+    ev.save_table(audit, "stage3_timing_audit_added_features")
+    assert (audit[audit.role == "model candidate"].verdict.str.startswith("pass")).all()
+
+    # Baseline = Stage 2c final, refit here; must reproduce 4.9140 / 13.4206 / 2.2890.
+    B0 = {"kind": "ridge_log", "columns": base_cols, "params": {"alpha": 0.0}}
+    t0 = _time.perf_counter()
+    base_pred = make_model(B0).fit(tr).predict(tu)
+    base_secs = _time.perf_counter() - t0
+    base = ev.metrics(tu.assign(pred=base_pred), "pred")
+    assert round(base["rmse"], 4) == 4.9140 and round(base["top3_rmse"], 4) == 13.4206 \
+        and round(base["mae"], 4) == 2.2890, base
+
+    singles = {  # id: (label, reason, specs)
+        "S3-01": ("ridge penalty on the 2c OLS", "features are collinear (VIF up to 45)",
+                  [{"kind": "ridge_log", "columns": base_cols, "params": {"alpha": a}} for a in [1, 10, 100, 1000]]),
+        "S3-02": ("recency weights on the 2c OLS", "pick behaviour drifts across seasons (D2c-03)",
+                  [{"kind": "ridge_log", "columns": base_cols, "params": {"alpha": 0.0, "half_life": h}}
+                   for h in [2, 4, 8, 16]]),
+        "S3-03": ("weekday interaction on the 2c OLS", "within-week features hurt Thu/Sat rows (D2c-08)",
+                  [{"kind": "ridge_log", "columns": wk_cols, "params": {"alpha": 0.0}}]),
+        "S3-04": ("gradient boosting, rescaled to 100 afterwards", "nonlinear effects",
+                  [{"kind": "hgb", "columns": base_cols,
+                    "params": {"learning_rate": lr, "max_iter": it, "max_leaf_nodes": ln, "min_samples_leaf": 40}}
+                   for lr in [0.03, 0.1] for it in [200, 600] for ln in [7, 15]]),
+        "S3-05": ("random forest, rescaled to 100 afterwards", "nonlinear, less tuning-sensitive",
+                  [{"kind": "rf", "columns": base_cols,
+                    "params": {"n_estimators": 300, "max_depth": d, "min_samples_leaf": l, "n_jobs": -1}}
+                   for d in [6, 12] for l in [5, 25]]),
+        "S3-06": ("softmax share model, cross-entropy, no tuning", "weekly sum-to-100 inside the fit",
+                  [{"kind": "softmax", "columns": sm_cols, "params": {"loss": "ce"}}]),
+        "S3-07": ("softmax share model, squared error, no tuning", "same, minimizing what RMSE scores",
+                  [{"kind": "softmax", "columns": sm_cols, "params": {"loss": "se"}}]),
+    }
+    all_results, rows_out, preds = [], [], tu[["season", "week", "game_id", "team", "normalized_pick_pct"]].copy()
+    preds["pred_baseline_2c_final"] = base_pred
+    for sid, (label, reason, specs) in singles.items():
+        res = [_evaluate(sp, tr, tu, base_pred, base) for sp in specs]
+        all_results += [dict(r, step_id=sid) for r in res]
+        rows_out.append(_row(sid, label, reason, _best(res), res, "N"))
+
+    # Model 1: linear softmax share model, full grid.
+    grid_specs = [{"kind": "softmax", "columns": sm_cols,
+                   "params": {"loss": lo, "alpha": al, "half_life": hl, "temperature": te}}
+                  for te in SOFTMAX_GRID["temperature"] for lo in SOFTMAX_GRID["loss"]
+                  for al in SOFTMAX_GRID["alpha"] for hl in SOFTMAX_GRID["half_life"]]
+    grid = [_evaluate(sp, tr, tu, base_pred, base) for sp in grid_specs]
+    no_t = [r for r in grid if r["_spec"]["params"]["temperature"] is None]
+    with_t = [r for r in grid if r["_spec"]["params"]["temperature"]]
+    final = _best(grid)
+    final_is_temp = bool(final["_spec"]["params"]["temperature"])
+    all_results += [dict(r, step_id="S3-08") for r in no_t] + [dict(r, step_id="S3-09") for r in with_t]
+    rows_out.append(_row("S3-08", "Model 1: linear softmax, grid without temperature",
+                         "loss x L2 x recency half-life", _best(no_t), no_t,
+                         "N" if final_is_temp else "Y (final)"))
+    rows_out.append(_row("S3-09", "Model 1: linear softmax, grid with temperature (week_top_prob)",
+                         "lets picks concentrate more in weeks with a standout favourite", _best(with_t), with_t,
+                         "Y (final)" if final_is_temp else "N"))
+    # Temperature effect alone: the final config with the temperature switched the other way.
+    twin_spec = {**final["_spec"], "params": {**final["_spec"]["params"],
+                 "temperature": None if final_is_temp else "week_top_prob"}}
+    twin = next(r for r in grid if r["_spec"] == twin_spec)
+    temp_effect = ev.bootstrap_diff_ci(tu.assign(a=(twin if final_is_temp else final)["_pred"],
+                                                 b=(final if final_is_temp else twin)["_pred"]), "a", "b", n_boot=N_BOOT)
+    temp_effect_rmse = (final if final_is_temp else twin)["new_rmse"] - (twin if final_is_temp else final)["new_rmse"]
+
+    # Logging: every comparison against the Stage 2c final, with CI, configs tried, training time.
+    deltas = pd.DataFrame(rows_out)
+    for r in rows_out:
+        notes = (f"baseline = Stage 2c final (OLS on log(y+0.1)); {r['reason']}; best of {r['configs_tried']} "
+                 f"config(s) on 2023: {r['spec']}; CI = week-level bootstrap ({N_BOOT} resamples of the 18 weeks); "
+                 f"whole grid trained in {r['grid_train_seconds']:.1f} s")
+        cmp = {k: r[k] for k in CMP_COLS + CI_COLS + ["eval_rows", "configs_tried"]}
+        cmp["train_seconds"] = round(r["train_seconds"], 3)
+        cmp["eval_weeks"] = 18
+        log = ev.log_result(r["step_id"], "3 modeling", r["change"], "tuning 2023", cmp, kept=r["kept"], notes=notes)
+
+    grid_tbl = pd.DataFrame([{"step_id": r["step_id"], "kind": r["_spec"]["kind"],
+                              **{f"param_{k}": v for k, v in r["_spec"]["params"].items()},
+                              **{k: r[k] for k in CMP_COLS + CI_COLS}, "weeks_not_100": r["weeks_not_100"],
+                              "train_seconds": r["train_seconds"]} for r in all_results])
+    ev.save_table(grid_tbl, "stage3_grid_tuning2023")
+    ev.save_table(deltas.drop(columns=["reason"]), "stage3_deltas")
+    # How much the choice among the 120 model-1 configs matters (overfitting check).
+    m1 = grid_tbl[grid_tbl.step_id.isin(["S3-08", "S3-09"])].sort_values("new_rmse").reset_index(drop=True)
+    m1.insert(0, "rank", range(1, len(m1) + 1))
+    ev.save_table(m1, "stage3_model1_grid_ranked")
+    spread = {"configs": len(m1), "best": m1.new_rmse.min(), "10th": m1.new_rmse.iloc[9],
+              "median": m1.new_rmse.median(), "worst": m1.new_rmse.max(),
+              "within_best_ci": int((m1.diff_rmse <= final["diff_rmse_ci_high"]).sum())}
+
+    preds["pred_final"] = final["_pred"]
+    preds.to_csv(ev.PREDICTIONS / "stage3_tuning2023.csv", index=False)
+    final_spec = final["_spec"]
+
+    # Season-by-season check of the final setting: both models fit on seasons < s, scored on s.
+    stab = []
+    for s in range(2014, TUNE_SEASON + 1):
+        rows_s = (tu if s == TUNE_SEASON else tr)
+        rows_s = rows_s[rows_s.season == s]
+        fit = tr[tr.season < s]
+        bp = fit_predict(B0, fit, rows_s)
+        r = _evaluate(final_spec, fit, rows_s, bp, ev.metrics(rows_s.assign(pred=bp), "pred"))
+        stab.append({"season": s, **{k: r[k] for k in CMP_COLS + CI_COLS}, "eval_rows": r["eval_rows"],
+                     "eval_weeks": r["eval_weeks"]})
+    stab = pd.DataFrame(stab)
+    ev.save_table(stab, "stage3_stability_by_season")
+
+    coefs = final["_model"].coefficients().rename_axis("term").rename("coef").reset_index()
+    ev.save_table(coefs, "stage3_final_coefficients")
+    FINAL_MODEL_FILE.write_text(json.dumps({
+        "spec": final_spec, "train_seasons": [2010, 2022], "target": "normalized_pick_pct",
+        "tuning_2023": {"rmse": final["new_rmse"], "top3_rmse": final["new_top3_rmse"], "mae": final["new_mae"],
+                        "rows": final["eval_rows"], "weeks": 18},
+        "chosen_in": "Stage 3 (run_stage3): best of the 120-config linear-softmax grid on 2023",
+        "note": "Stage 4 refits this spec on train_2010_2022 and predicts the test splits."}, indent=2) + "\n")
+
+    FIGS_3.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(1, 3, figsize=(18, 4.4))
+    d = deltas.iloc[::-1]
+    lows = [float(x.strip("[]").split(",")[0]) for x in d.diff_rmse_95ci]
+    highs = [float(x.strip("[]").split(",")[1]) for x in d.diff_rmse_95ci]
+    ax[0].barh(d.step_id, d.diff_rmse, color=["#4C72B0" if v < 0 else "#C44E52" for v in d.diff_rmse])
+    ax[0].errorbar(d.diff_rmse, d.step_id, xerr=[d.diff_rmse - lows, np.array(highs) - d.diff_rmse],
+                   fmt="none", ecolor="black", capsize=3, lw=0.8)
+    ax[0].axvline(0, color="black", lw=0.8)
+    ax[0].set(title="RMSE diff vs Stage 2c final, 2023 (95% week bootstrap CI)", xlabel="new - baseline")
+    ax[1].plot(m1["rank"], m1.new_rmse, marker=".", lw=0.8)
+    ax[1].axhline(base["rmse"], color="#C44E52", lw=0.8, label="Stage 2c final")
+    ax[1].set(title="Model 1: 2023 RMSE of all 120 configs, sorted", xlabel="rank", ylabel="RMSE")
+    ax[1].legend()
+    ax[2].scatter(tu.normalized_pick_pct, final["_pred"], s=8, alpha=0.5, label="final")
+    ax[2].scatter(tu.normalized_pick_pct, base_pred, s=8, alpha=0.35, label="Stage 2c final", color="#C44E52")
+    ax[2].plot([0, 60], [0, 60], color="black", lw=0.8)
+    ax[2].set(title="Predicted vs actual share, 2023", xlabel="actual %", ylabel="predicted %")
+    ax[2].legend()
+    fig.tight_layout()
+    fig.savefig(FIGS_3 / "modeling.png", dpi=110)
+    plt.close(fig)
+
+    out = {"deltas": deltas, "grid": grid_tbl, "model1_ranked": m1, "spread": spread, "final_spec": final_spec,
+           "stability": stab, "coefs": coefs, "audit": audit, "baseline_train_seconds": base_secs,
+           "temperature_effect": {"diff_rmse": temp_effect_rmse, **temp_effect}, "log": log}
+    if show:
+        pd.set_option("display.width", 260, "display.max_colwidth", 70)
+        print("== Timing audit of Stage 3 features ==\n", audit[["feature", "role", "verdict"]].to_string(index=False))
+        print(f"\nBaseline (Stage 2c final) reproduced: RMSE {base['rmse']:.4f}, top-3 {base['top3_rmse']:.4f}, "
+              f"MAE {base['mae']:.4f}; trained in {base_secs:.3f} s")
+        print("\n== Every comparison vs the Stage 2c final (tuning 2023, 544 rows, 18 weeks) ==\n",
+              ev._fmt(deltas[["step_id", "change", "baseline_rmse", "new_rmse", "diff_rmse", "diff_rmse_95ci",
+                              "baseline_top3_rmse", "new_top3_rmse", "diff_top3_rmse", "diff_top3_rmse_95ci",
+                              "baseline_mae", "new_mae", "diff_mae", "diff_mae_95ci", "configs_tried",
+                              "train_seconds", "grid_train_seconds", "kept"]]).to_string(index=False))
+        print("\n== Model 1, ten best of 120 configs ==\n",
+              ev._fmt(m1.head(10)[["rank", "param_loss", "param_alpha", "param_half_life", "param_temperature",
+                                   "new_rmse", "diff_rmse", "diff_rmse_95ci", "new_top3_rmse", "new_mae",
+                                   "train_seconds"]]).to_string(index=False))
+        print("\nModel 1 spread:", {k: (round(v, 4) if isinstance(v, float) else v) for k, v in spread.items()})
+        print(f"Temperature effect at the final setting: RMSE {temp_effect_rmse:+.4f}, 95% CI "
+              f"{ev.fmt_ci(temp_effect, 'rmse')}; top-3 CI {ev.fmt_ci(temp_effect, 'top3_rmse')}")
+        print("\n== Season-by-season check of the final setting (fit on seasons < s) ==\n",
+              ev._fmt(stab[["season", "baseline_rmse", "new_rmse", "diff_rmse", "diff_rmse_95ci",
+                            "baseline_top3_rmse", "new_top3_rmse", "diff_top3_rmse", "diff_top3_rmse_95ci",
+                            "diff_mae", "diff_mae_95ci"]]).to_string(index=False))
+        print("\nFinal spec:", json.dumps(final_spec), "\n", coefs.round(4).to_string(index=False))
+    return out
+
 if __name__ == "__main__":
     import sys
-    stages = sys.argv[1:] or ["1", "2a", "2b", "2c"]
+    stages = sys.argv[1:] or ["1", "2a", "2b", "2c", "3"]
     if "1" in stages:
         run_stage1()
     if "2a" in stages:
@@ -734,3 +982,5 @@ if __name__ == "__main__":
         run_stage2b()
     if "2c" in stages:
         run_stage2c()
+    if "3" in stages:
+        run_stage3()

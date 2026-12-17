@@ -147,7 +147,8 @@ def add_all_features(df: pd.DataFrame, games: pd.DataFrame, picks: pd.DataFrame,
     out = add_transformed(df)
     out = add_game_context(out, games)
     out = add_prior_usage(out, picks, code_map)
-    return add_week_level(out)
+    out = add_week_level(out)
+    return add_weekday_interactions(out, games) if "add_weekday_interactions" in globals() else out
 
 
 def vif(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
@@ -276,3 +277,24 @@ def timing_audit(rows: pd.DataFrame, games: pd.DataFrame, picks: pd.DataFrame, c
                               "pass: no later-in-season information", "FAIL: lag or drop")
     out["role"] = np.where(out["feature"].isin(CONTROLS), "positive control (must FAIL)", "model candidate")
     return out
+
+
+# ====================================================================== Stage 3
+EARLY_DAYS = ("Thursday", "Friday", "Saturday")   # picks lock before the Sunday slate
+
+
+def add_weekday_interactions(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """is_early_week (Thu/Fri/Sat game) and its interactions with the within-week
+    features, so the within-week effect can differ for early games (Stage 2c, D2c-08)."""
+    g = games[["game_id", "weekday"]].copy()
+    g["is_early_week"] = g["weekday"].isin(EARLY_DAYS).astype(float)
+    out = df.merge(g[["game_id", "is_early_week"]], on="game_id", how="left", validate="many_to_one")
+    out["early_x_week_rank"] = out["is_early_week"] * out["week_rank"]
+    out["early_x_win_logit_week_z"] = out["is_early_week"] * out["win_logit_week_z"]
+    return out
+
+
+STAGE3_ADDED = ["is_early_week", "early_x_week_rank", "early_x_win_logit_week_z"]
+INFO_TIMING["is_early_week"] = ("schedule (weekday)", "before the season", "none needed")
+INFO_TIMING["early_x_week_rank"] = ("schedule x closing lines of the same week", "same week", "none: same week, not later-in-season")
+INFO_TIMING["early_x_win_logit_week_z"] = ("schedule x closing lines of the same week", "same week", "none: same week, not later-in-season")
