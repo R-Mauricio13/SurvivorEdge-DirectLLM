@@ -135,8 +135,8 @@ def to_markdown(df: pd.DataFrame) -> str:
 def save_table(df: pd.DataFrame, name: str) -> None:
     """Every results table goes to results/tables/<name>.csv and .md."""
     TABLES.mkdir(parents=True, exist_ok=True)
-    df.to_csv(TABLES / f"{name}.csv", index=False)
-    (TABLES / f"{name}.md").write_text(to_markdown(df))
+    df.to_csv(TABLES / f"{name}.csv", index=False, lineterminator="\n")
+    (TABLES / f"{name}.md").write_text(newline="\n", data=to_markdown(df))
 
 
 def log_result(step_id: str, stage: str, change: str, eval_set: str, cmp: dict,
@@ -150,12 +150,12 @@ def log_result(step_id: str, stage: str, change: str, eval_set: str, cmp: dict,
     log = pd.DataFrame(records).reindex(columns=LOG_COLS)
     log = log.sort_values("step_id", kind="stable").reset_index(drop=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
-    log.to_csv(LOG_CSV, index=False)
+    log.to_csv(LOG_CSV, index=False, lineterminator="\n")
     header = ("# Results log\n\nOne row per data-preparation step or model change. RMSE, top-3 RMSE "
               "and MAE are in percentage points on the named evaluation rows; "
               "diff = new - baseline (negative is an improvement). From Stage 3 on, each row also gives the "
               "week-level bootstrap 95% CI of each diff, the number of configs tried, and the training "
               "time in seconds of the chosen config. "
               "Source of truth: results_log.csv (written by src/evaluate.py).\n\n")
-    LOG_MD.write_text(header + to_markdown(log))
+    LOG_MD.write_text(newline="\n", data=header + to_markdown(log))
     return log

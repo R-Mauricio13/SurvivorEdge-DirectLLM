@@ -215,7 +215,7 @@ def add_target(df: pd.DataFrame, src: str = "yahoo_pick_pct",
 
 def save_integrated(df: pd.DataFrame, report: dict, out_dir: Path = PROCESSED) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    df.to_csv(out_dir / "integrated_team_weeks.csv", index=False)
+    df.to_csv(out_dir / "integrated_team_weeks.csv", index=False, lineterminator="\n")
 
 
 # ====================================================================== Stage 2a
@@ -408,7 +408,7 @@ def write_splits(cleaned: pd.DataFrame, out_dir: Path = PROCESSED) -> pd.DataFra
         raise ValueError(f"{int((assigned != 1).sum())} cleaned rows are not in exactly one split")
     manifest = pd.DataFrame(rows)
     manifest.to_csv(out_dir / "split_manifest.csv", index=False, lineterminator="\n")
-    (out_dir / "split_hashes.json").write_text(json.dumps(
+    (out_dir / "split_hashes.json").write_text(newline="\n", data=json.dumps(
         {r["file"]: r["sha256"] for r in rows}, indent=2) + "\n")
     return manifest
 

@@ -109,7 +109,7 @@ def run_stage1(show: bool = True) -> dict:
     preds = eval_rows[["season", "week", "game_id", "team", "normalized_pick_pct"]].assign(
         pred_raw_codes=pA, pred_yahoo_only_map=pM, pred_franchise_map=pB)
     ev.PREDICTIONS.mkdir(parents=True, exist_ok=True)
-    preds.to_csv(ev.PREDICTIONS / "stage1_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage1_tuning2023.csv", index=False, lineterminator="\n")
 
     metrics = pd.DataFrame([
         {"variant": "baseline: join on raw codes", "train_rows_fit": mA.n_fit_rows_,
@@ -261,7 +261,7 @@ def run_stage2a(show: bool = True, write_split_files: bool = True) -> dict:
     ev.save_table(profiles, "stage2a_training_profiles")
     metrics = pd.DataFrame([{"variant": k, **v} for k, v in scores.items()])
     ev.save_table(metrics, "stage2a_metrics")
-    preds.to_csv(ev.PREDICTIONS / "stage2a_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage2a_tuning2023.csv", index=False, lineterminator="\n")
 
     base = scores["no cleaning"]
     steps = [
@@ -385,7 +385,7 @@ def run_stage2b(show: bool = True) -> dict:
                          "weeks_not_100": ev.weekly_sum_check(preds, f"pred_{fs}__{tt}")})
     grid = pd.DataFrame(grid)
     ev.save_table(grid, "stage2b_grid_tuning2023")
-    preds.to_csv(ev.PREDICTIONS / "stage2b_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage2b_tuning2023.csv", index=False, lineterminator="\n")
     score = {(r.feature_set, r.target_transform): {"rmse": r.rmse, "top3_rmse": r.top3_rmse, "mae": r.mae,
                                                    "rows": r.rows, "weeks": r.weeks}
              for r in grid.itertuples()}
@@ -651,7 +651,7 @@ def run_stage2c(show: bool = True) -> dict:
     final_cols = cur
     final_m, final_p, final_sc = _score(tr, tu, final_cols)
     preds["pred_2c_final"] = final_p
-    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False, lineterminator="\n")
 
     for r in single_tbl.itertuples():
         kept = "Y (in final)" if r.step_id in used else "N"
@@ -679,7 +679,7 @@ def run_stage2c(show: bool = True) -> dict:
     ev.save_table(wk["pooled_2014_2023"], "stage2c_weekday_timing_check_pooled_2014_2023")
     _, wo_p, wo_sc = _score(tr, tu, wk["without"])
     preds["pred_S2c-11"] = wo_p          # saved so Stage 5 can recompute S2c-11 from the file
-    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False, lineterminator="\n")
     log = ev.log_result("S2c-11", "2c feature selection",
                         "Timing check: remove the within-week features (" + ", ".join(wk["removed"]) +
                         ") from the 2c final; by-weekday breakdown in stage2c_weekday_timing_check_2023",
@@ -901,7 +901,7 @@ def run_stage3(show: bool = True) -> dict:
               "within_best_ci": int((m1.diff_rmse <= final["diff_rmse_ci_high"]).sum())}
 
     preds["pred_final"] = final["_pred"]
-    preds.to_csv(ev.PREDICTIONS / "stage3_tuning2023.csv", index=False)
+    preds.to_csv(ev.PREDICTIONS / "stage3_tuning2023.csv", index=False, lineterminator="\n")
     final_spec = final["_spec"]
 
     # Season-by-season check of the final setting: both models fit on seasons < s, scored on s.
@@ -919,7 +919,7 @@ def run_stage3(show: bool = True) -> dict:
 
     coefs = final["_model"].coefficients().rename_axis("term").rename("coef").reset_index()
     ev.save_table(coefs, "stage3_final_coefficients")
-    FINAL_MODEL_FILE.write_text(json.dumps({
+    FINAL_MODEL_FILE.write_text(newline="\n", data=json.dumps({
         "spec": final_spec, "train_seasons": [2010, 2022], "target": "normalized_pick_pct",
         "tuning_2023": {"rmse": final["new_rmse"], "top3_rmse": final["new_top3_rmse"], "mae": final["new_mae"],
                         "rows": final["eval_rows"], "weeks": 18},
@@ -1251,7 +1251,7 @@ def run_stage4(show: bool = True, splits: dict | None = None, log: bool = True) 
     ev.save_table(rec_sum, "stage4_recommendation_summary")
     ev.save_table(rec_cmp, "stage4_recommendation_tool_vs_chalk")
     for n, r in S.items():
-        r["preds"].to_csv(ev.PREDICTIONS / f"stage4_{n}.csv", index=False)
+        r["preds"].to_csv(ev.PREDICTIONS / f"stage4_{n}.csv", index=False, lineterminator="\n")
     tvt = test_vs_tune({"tune_2023": tu_scored, **{n: r["preds"] for n, r in S.items()}})
     ev.save_table(tvt["metrics"], "stage4_test_vs_2023_metrics")
     ev.save_table(tvt["gains"], "stage4_test_vs_2023_model_gain")

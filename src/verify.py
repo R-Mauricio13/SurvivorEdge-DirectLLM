@@ -303,8 +303,8 @@ def run_checks(root: Path = ROOT, show: bool = True, save: bool = True) -> dict:
     secs = time.perf_counter() - t0
     if save:
         TABLES.mkdir(parents=True, exist_ok=True)
-        ch.to_csv(TABLES / "stage5_verification_checks.csv", index=False)
-        rec.to_csv(TABLES / "stage5_recomputed_metrics.csv", index=False)
+        ch.to_csv(TABLES / "stage5_verification_checks.csv", index=False, lineterminator="\n")
+        rec.to_csv(TABLES / "stage5_recomputed_metrics.csv", index=False, lineterminator="\n")
     if show:
         pd.set_option("display.width", 220, "display.max_colwidth", 80)
         print(f"== Stage 5 verification: {int(ch['pass'].sum())} of {len(ch)} checks pass ({secs:.1f} s) ==")
@@ -413,10 +413,10 @@ def run_fresh(root: Path = ROOT, keep: bool = False, show: bool = True) -> dict:
     out = {"seconds": secs, "notebook_errors": errors, "outputs_removed_first": removed_ok,
            "comparison": comp, "fresh_checks_pass": fresh_checks["all_pass"], "folder": str(work)}
     TABLES.mkdir(parents=True, exist_ok=True)
-    comp.to_csv(TABLES / "stage5_fresh_rebuild_comparison.csv", index=False)
+    comp.to_csv(TABLES / "stage5_fresh_rebuild_comparison.csv", index=False, lineterminator="\n")
     pd.DataFrame([{k: v for k, v in out.items() if k not in ("comparison",)} |
                   {"files_compared": len(comp), "files_matching": int(comp.match.sum())}]) \
-        .to_csv(TABLES / "stage5_fresh_rebuild_summary.csv", index=False)
+        .to_csv(TABLES / "stage5_fresh_rebuild_summary.csv", index=False, lineterminator="\n")
     if show:
         print(f"\n== Fresh rebuild: notebook ran top to bottom in {secs:.1f} s, {errors} cell errors; "
               f"generated outputs deleted first: {removed_ok} ==")

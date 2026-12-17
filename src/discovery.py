@@ -208,12 +208,12 @@ def run_profile(raw_dir: Path = RAW, write: bool = True, show: bool = True) -> d
     }
     if write:
         TABLES.mkdir(parents=True, exist_ok=True)
-        (TABLES / "stage0_info.txt").write_text(
+        (TABLES / "stage0_info.txt").write_text(newline="\n", data=
             f"== {GAMES_FILE} ==\n{out['games_info']}\n== {PICKS_FILE} ==\n{out['picks_info']}")
         for k in ["column_profile", "key_ranges", "weeks_per_season",
                   "weekly_totals", "weekly_totals_by_season",
                   "unmatched_raw_codes", "unmatched_after_code_map"]:
-            out[k].to_csv(TABLES / f"stage0_{k}.csv", index=False)
+            out[k].to_csv(TABLES / f"stage0_{k}.csv", index=False, lineterminator="\n")
         out["figures"] = plot_distributions(games, picks, w)
     if show:
         pd.set_option("display.width", 200, "display.max_columns", 30, "display.max_rows", 100)
