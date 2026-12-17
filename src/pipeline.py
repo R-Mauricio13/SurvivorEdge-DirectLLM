@@ -677,7 +677,9 @@ def run_stage2c(show: bool = True) -> dict:
     wk = weekday_timing_check(tr, tu, final_cols)
     ev.save_table(wk["tune2023"], "stage2c_weekday_timing_check_2023")
     ev.save_table(wk["pooled_2014_2023"], "stage2c_weekday_timing_check_pooled_2014_2023")
-    wo_sc = _score(tr, tu, wk["without"])[2]
+    _, wo_p, wo_sc = _score(tr, tu, wk["without"])
+    preds["pred_S2c-11"] = wo_p          # saved so Stage 5 can recompute S2c-11 from the file
+    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False)
     log = ev.log_result("S2c-11", "2c feature selection",
                         "Timing check: remove the within-week features (" + ", ".join(wk["removed"]) +
                         ") from the 2c final; by-weekday breakdown in stage2c_weekday_timing_check_2023",
@@ -727,6 +729,7 @@ def run_stage2c(show: bool = True) -> dict:
 # ====================================================================== Stage 3
 
 import json
+from pathlib import Path
 import time as _time
 from models import RidgeLogModel, SoftmaxShareModel, TreeLogModel
 
@@ -844,6 +847,7 @@ def run_stage3(show: bool = True) -> dict:
         res = [_evaluate(sp, tr, tu, base_pred, base) for sp in specs]
         all_results += [dict(r, step_id=sid) for r in res]
         rows_out.append(_row(sid, label, reason, _best(res), res, "N"))
+        preds[f"pred_{sid}"] = _best(res)["_pred"]      # one column per logged step (Stage 5 recomputes them)
 
     # Model 1: linear softmax share model, full grid.
     grid_specs = [{"kind": "softmax", "columns": sm_cols,
@@ -859,6 +863,7 @@ def run_stage3(show: bool = True) -> dict:
     rows_out.append(_row("S3-08", "Model 1: linear softmax, grid without temperature",
                          "loss x L2 x recency half-life", _best(no_t), no_t,
                          "N" if final_is_temp else "Y (final)"))
+    preds["pred_S3-08"], preds["pred_S3-09"] = _best(no_t)["_pred"], _best(with_t)["_pred"]
     rows_out.append(_row("S3-09", "Model 1: linear softmax, grid with temperature (week_top_prob)",
                          "lets picks concentrate more in weeks with a standout favourite", _best(with_t), with_t,
                          "Y (final)" if final_is_temp else "N"))
@@ -1319,9 +1324,156 @@ def run_stage4(show: bool = True, splits: dict | None = None, log: bool = True) 
                                                              aggfunc="first").to_string())
     return out
 
+
+# ====================================================================== Stage 5
+
+def run_stage5(show: bool = True) -> dict:
+    """Independent verification (src/verify.py imports nothing from the pipeline).
+    Logs the test results as recomputed by verify.py (S5-01, S5-02)."""
+    import verify as V
+    res = V.run_checks(show=show)
+    if not res["all_pass"]:
+        raise ValueError("verification failed: see results/tables/stage5_verification_checks.csv")
+    rec = res["recomputed"].set_index("step_id")
+    for sid, sid4, name in [("S5-01", "S4-01", "test_2024"), ("S5-02", "S4-02", "test_2025_w01_11")]:
+        r = rec.loc[sid4]
+        cmp = {f"{part}_{k}": r[f"{part}_{k}_recomputed"] for part in ["baseline", "new", "diff"]
+               for k in ["rmse", "top3_rmse", "mae"]}
+        cmp.update({"eval_rows": int(r["rows"]), "configs_tried": 0})
+        ev.log_result(sid, "5 verification",
+                      f"Independent recomputation of {sid4} ({name}) from the saved prediction file by verify.py",
+                      name, cmp, kept="verified",
+                      notes=f"metrics re-implemented in verify.py (no pipeline imports); max |logged - recomputed| "
+                            f"over baseline/new/diff x RMSE/top-3/MAE = {r['max_abs_difference']:.1e}; "
+                            f"all verification checks pass (stage5_verification_checks.csv)")
+    return res
+
+
+# ====================================================================== 2026 predictions (no shares)
+
+RAW_2026 = bs.RAW / "nflverse_2026_weeks_01_09.csv"
+RAW_2026_SHA256 = "ae5dd755f25e153a3ed07cb3c5796e9b39b111a9727476ff6fde1b6c34428a0d"
+PROTOCOL_2026_FILE = ev.ROOT / "docs" / "predict_2026_protocol.md"
+PROTOCOL_2026_SHA256 = "9a584498bf78c1b9768a616269648e2d1d1f4e6253954178833e4f95b0164803"
+FROZEN_MODEL_SHA256 = "dc69e5af03470b5b0c25c28eb2288ef9c01a3d9db34a218f2918c93217b680b5"
+ROWS_2026_FILE = bs.PROCESSED / "predict_2026_w01_09.csv"
+PRED_2026_FILE = ev.PREDICTIONS / "predict_2026_w01_09.csv"
+ROW_COLS_2026 = ["season", "week", "game_id", "team", "opponent", "side", "location",
+                 "team_closing_moneyline", "opponent_closing_moneyline"]
+
+
+def _lf_sha256(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def build_rows_2026(games26: pd.DataFrame) -> pd.DataFrame:
+    rows = bs.reconcile_codes(bs.games_to_team_rows(games26), bs.FRANCHISE_MAP, cols=("team", "opponent"))
+    rows = rows[ROW_COLS_2026].sort_values(["season", "week", "game_id", "side"]).reset_index(drop=True)
+    assert rows[["team_closing_moneyline", "opponent_closing_moneyline"]].notna().all().all(), "R1: moneyline missing"
+    assert not rows.duplicated(["season", "week", "team"]).any()
+    return rows
+
+
+def predict_recursive(model, rows: pd.DataFrame, games: pd.DataFrame) -> pd.Series:
+    """Predict week by week; earlier weeks' PREDICTED shares stand in for Yahoo shares
+    in the prior-usage features. The week being predicted gets a placeholder share
+    that the one-week lag never reads (timing audit D2c-07)."""
+    out = pd.Series(np.nan, index=rows.index)
+    hist = []
+    for (season, week), cur in rows.groupby(["season", "week"], sort=True):
+        placeholder = cur[["season", "week", "team"]].assign(yahoo_pick_pct=1.0)
+        picks = pd.concat([h for h in hist if h.season.iloc[0] == season] + [placeholder], ignore_index=True)
+        feats = F.add_all_features(cur.reset_index(), games, picks, bs.FRANCHISE_MAP).set_index("index")
+        p = model.predict(feats)
+        out.loc[p.index] = p
+        hist.append(cur[["season", "week", "team"]].assign(yahoo_pick_pct=p.to_numpy()))
+    return out
+
+
+def run_predict_2026(show: bool = True) -> dict:
+    """Frozen predictions for 2026 W1-9 (no Yahoo shares exist: predict only)."""
+    for path, h, what in [(RAW_2026, RAW_2026_SHA256, "2026 raw file"),
+                          (PROTOCOL_2026_FILE, PROTOCOL_2026_SHA256, "2026 protocol"),
+                          (FINAL_MODEL_FILE, FROZEN_MODEL_SHA256, "frozen model (final_model.json)")]:
+        got = sha256_any = (_lf_sha256(path) if path.suffix in (".md", ".json") else bs.sha256_file(path))
+        if got != h:
+            raise ValueError(f"{what} changed: {got}")
+    games26 = pd.read_csv(RAW_2026)
+    rows = build_rows_2026(games26)
+    rows.to_csv(ROWS_2026_FILE, index=False, lineterminator="\n")
+    rows_hash = bs.sha256_file(ROWS_2026_FILE)
+
+    tr = load_train_tune_2c()[0]
+    spec = json.loads(FINAL_MODEL_FILE.read_text())["spec"]
+    final_model = make_model(spec).fit(tr)
+    base_model = make_model({"kind": "ridge_log", "columns": final_2c_columns(), "params": {"alpha": 0.0}}).fit(tr)
+
+    d = rows.copy()
+    d["pred_final"] = predict_recursive(final_model, rows, games26)
+    d["pred_baseline"] = predict_recursive(base_model, rows, games26)
+    feats = F.add_transformed(rows)
+    d["win_prob"] = feats["win_prob"].to_numpy()
+    sums = d.groupby(WEEK_KEY)[["pred_final", "pred_baseline"]].sum()
+    assert (sums.sub(100).abs() <= 1e-6).all().all() and (d[["pred_final", "pred_baseline"]] >= 0).all().all()
+    d = d[["season", "week", "game_id", "team", "opponent", "side", "location", "win_prob", "pred_final", "pred_baseline"]]
+    d.to_csv(PRED_2026_FILE, index=False, lineterminator="\n")
+    pred_hash = bs.sha256_file(PRED_2026_FILE)
+
+    # Tool picks per week (expected pot share, pool of 1,000, no used-team constraint) and the safest team.
+    summ = []
+    for (s, w), wk in d.groupby(WEEK_KEY):
+        t = R.pot_share_table(wk, "pred_final")
+        top = wk.loc[wk.pred_final.idxmax()]
+        safe = wk.loc[wk.win_prob.idxmax()]
+        summ.append({"season": s, "week": w, "games": wk.game_id.nunique(),
+                     "most_picked_predicted": top.team, "its_predicted_share": top.pred_final,
+                     "its_win_prob": top.win_prob, "tool_pick": t.team.iloc[0],
+                     "tool_pick_win_prob": t.win_prob.iloc[0], "tool_pick_predicted_share": t.pred_final.iloc[0],
+                     "tool_pick_pot_multiple": t.pot_multiple.iloc[0], "safest_team": safe.team,
+                     "safest_win_prob": safe.win_prob, "safest_predicted_share": safe.pred_final,
+                     "safest_pot_multiple": float(t.set_index("team").pot_multiple[safe.team]),
+                     "second_tool_pick": t.team.iloc[1], "third_tool_pick": t.team.iloc[2]})
+    summ = pd.DataFrame(summ)
+    ev.save_table(summ, "predict_2026_weekly_summary")
+
+    # Diagnostic: cost of recursive (predicted) prior usage, on the same rows, 2023-2025.
+    games, picks = bs.load_raw()
+    diag = []
+    for name in ["tune_2023", "test_2024", "test_2025_w01_11"]:
+        sp = bs.load_split(name)
+        actual = F.add_all_features(sp, games, picks, bs.FRANCHISE_MAP)
+        for label, m in [("final", final_model), ("baseline", base_model)]:
+            pa = m.predict(actual)
+            pr = predict_recursive(m, sp, games)
+            a = ev.metrics(actual.assign(p=pa.to_numpy()), "p")
+            r = ev.metrics(sp.assign(p=pr.to_numpy()), "p")
+            diag.append({"split": name, "model": label, "rmse_actual_prior": a["rmse"],
+                         "rmse_predicted_prior": r["rmse"], "diff_rmse": r["rmse"] - a["rmse"],
+                         "top3_actual_prior": a["top3_rmse"], "top3_predicted_prior": r["top3_rmse"],
+                         "diff_top3_rmse": r["top3_rmse"] - a["top3_rmse"],
+                         "mae_actual_prior": a["mae"], "mae_predicted_prior": r["mae"],
+                         "diff_mae": r["mae"] - a["mae"], "rows": a["rows"], "weeks": a["weeks"]})
+    diag = pd.DataFrame(diag)
+    ev.save_table(diag, "predict_2026_prior_approximation_check")
+    freeze = {"raw_2026_sha256": RAW_2026_SHA256, "protocol_sha256": PROTOCOL_2026_SHA256,
+              "frozen_model_sha256_lf": FROZEN_MODEL_SHA256, "rows_file": str(ROWS_2026_FILE.relative_to(ev.ROOT)),
+              "rows_sha256": rows_hash, "predictions_file": str(PRED_2026_FILE.relative_to(ev.ROOT)),
+              "predictions_sha256": pred_hash, "rows": len(d), "weeks": int(d.groupby(WEEK_KEY).ngroups)}
+    (ev.PREDICTIONS / "predict_2026_freeze.json").write_text(json.dumps(freeze, indent=2) + "\n", newline="\n")
+    out = {"predictions": d, "summary": summ, "approximation": diag, "freeze": freeze}
+    if show:
+        pd.set_option("display.width", 260)
+        print(f"2026 W1-9: {len(d)} team-week rows, {freeze['weeks']} weeks; every week sums to 100 for both models")
+        print(f"rows sha256 {rows_hash}\npredictions sha256 {pred_hash}")
+        print("\n== Per week: predicted most-picked, tool pick (expected pot share), safest ==\n",
+              summ.round(3).to_string(index=False))
+        print("\n== Cost of using predicted instead of actual earlier-week shares (same rows; diagnostic) ==\n",
+              diag.round(4).to_string(index=False))
+    return out
+
 if __name__ == "__main__":
     import sys
-    stages = sys.argv[1:] or ["1", "2a", "2b", "2c", "3", "4"]
+    stages = sys.argv[1:] or ["1", "2a", "2b", "2c", "3", "4", "5"]
     if "1" in stages:
         run_stage1()
     if "2a" in stages:
@@ -1334,3 +1486,7 @@ if __name__ == "__main__":
         run_stage3()
     if "4" in stages:
         run_stage4()
+    if "5" in stages:
+        run_stage5()
+    if "2026" in stages:
+        run_predict_2026()

@@ -1,0 +1,128 @@
+group,check,expected,observed,pass
+1 hashes,train_2010_2022.csv SHA-256 = Stage 2a hash,a840a1a0975e65b1…,a840a1a0975e65b1…,True
+1 hashes,train_2010_2022 manifest hash = Stage 2a hash,a840a1a0975e65b1…,a840a1a0975e65b1…,True
+1 hashes,tune_2023.csv SHA-256 = Stage 2a hash,ad03bef8139a25ba…,ad03bef8139a25ba…,True
+1 hashes,tune_2023 manifest hash = Stage 2a hash,ad03bef8139a25ba…,ad03bef8139a25ba…,True
+1 hashes,test_2024.csv SHA-256 = Stage 2a hash,d042cf041eab9c9a…,d042cf041eab9c9a…,True
+1 hashes,test_2024 manifest hash = Stage 2a hash,d042cf041eab9c9a…,d042cf041eab9c9a…,True
+1 hashes,test_2025_w01_11.csv SHA-256 = Stage 2a hash,ec57ba84b1428168…,ec57ba84b1428168…,True
+1 hashes,test_2025_w01_11 manifest hash = Stage 2a hash,ec57ba84b1428168…,ec57ba84b1428168…,True
+1 hashes,raw nflverse_regular_season_2010_2025.csv SHA-256,2183baf57f2170e3…,2183baf57f2170e3…,True
+1 hashes,raw nflverse_2026_weeks_01_09.csv SHA-256,ae5dd755f25e153a…,ae5dd755f25e153a…,True
+1 hashes,raw yahoo_reported_pick_shares_2010_2025.csv SHA-256,70819f14b0eecaa6…,70819f14b0eecaa6…,True
+2 split contents,train_2010_2022 columns,the 10 agreed columns in order,same,True
+2 split contents,train_2010_2022 rows / weeks,6654 / 221,6654 / 221,True
+2 split contents,train_2010_2022 nulls,0,0,True
+2 split contents,"train_2010_2022 duplicate (season, week, team)",0,0,True
+2 split contents,train_2010_2022 both teams of every game present,2 per game,"min 2, max 2",True
+2 split contents,train_2010_2022 opponent rows mirror moneylines,True,True,True
+2 split contents,train_2010_2022 target sums to 100 per week,|sum-100| <= 1e-06,1.42e-14,True
+2 split contents,tune_2023 columns,the 10 agreed columns in order,same,True
+2 split contents,tune_2023 rows / weeks,544 / 18,544 / 18,True
+2 split contents,tune_2023 nulls,0,0,True
+2 split contents,"tune_2023 duplicate (season, week, team)",0,0,True
+2 split contents,tune_2023 both teams of every game present,2 per game,"min 2, max 2",True
+2 split contents,tune_2023 opponent rows mirror moneylines,True,True,True
+2 split contents,tune_2023 target sums to 100 per week,|sum-100| <= 1e-06,1.42e-14,True
+2 split contents,test_2024 columns,the 10 agreed columns in order,same,True
+2 split contents,test_2024 rows / weeks,544 / 18,544 / 18,True
+2 split contents,test_2024 nulls,0,0,True
+2 split contents,"test_2024 duplicate (season, week, team)",0,0,True
+2 split contents,test_2024 both teams of every game present,2 per game,"min 2, max 2",True
+2 split contents,test_2024 opponent rows mirror moneylines,True,True,True
+2 split contents,test_2024 target sums to 100 per week,|sum-100| <= 1e-06,1.42e-14,True
+2 split contents,test_2025_w01_11 columns,the 10 agreed columns in order,same,True
+2 split contents,test_2025_w01_11 rows / weeks,328 / 11,328 / 11,True
+2 split contents,test_2025_w01_11 nulls,0,0,True
+2 split contents,"test_2025_w01_11 duplicate (season, week, team)",0,0,True
+2 split contents,test_2025_w01_11 both teams of every game present,2 per game,"min 2, max 2",True
+2 split contents,test_2025_w01_11 opponent rows mirror moneylines,True,True,True
+2 split contents,test_2025_w01_11 target sums to 100 per week,|sum-100| <= 1e-06,0.00e+00,True
+2 split contents,total rows,8070,8070,True
+2 split contents,R3: no 2025 week 12-18,0,0,True
+2 split contents,R1: 2011 W15 and 2017 W4 dropped,absent,absent,True
+2 split contents,split seasons,2010-22 / 2023 / 2024 / 2025,True,True
+2 split contents,only current franchise codes,"none of LAR,OAK,SD,STL,WSH",none,True
+3 predictions,stage1_tuning2023.csv: rows = tune_2023 rows,544,544 (0 unmatched),True
+3 predictions,stage1_tuning2023.csv: target = split target,<= 1e-12 (CSV round trip),0.0e+00,True
+3 predictions,stage1_tuning2023.csv: all 3 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
+3 predictions,stage1_tuning2023.csv: no negative predicted shares,0,0,True
+3 predictions,stage2a_tuning2023.csv: rows = tune_2023 rows,544,544 (0 unmatched),True
+3 predictions,stage2a_tuning2023.csv: target = split target,<= 1e-12 (CSV round trip),0.0e+00,True
+3 predictions,stage2a_tuning2023.csv: all 6 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
+3 predictions,stage2a_tuning2023.csv: no negative predicted shares,0,0,True
+3 predictions,stage2b_tuning2023.csv: rows = tune_2023 rows,544,544 (0 unmatched),True
+3 predictions,stage2b_tuning2023.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
+3 predictions,stage2b_tuning2023.csv: all 24 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
+3 predictions,stage2b_tuning2023.csv: no negative predicted shares,0,0,True
+3 predictions,stage2c_tuning2023.csv: rows = tune_2023 rows,544,544 (0 unmatched),True
+3 predictions,stage2c_tuning2023.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
+3 predictions,stage2c_tuning2023.csv: all 12 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
+3 predictions,stage2c_tuning2023.csv: no negative predicted shares,0,0,True
+3 predictions,stage3_tuning2023.csv: rows = tune_2023 rows,544,544 (0 unmatched),True
+3 predictions,stage3_tuning2023.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
+3 predictions,stage3_tuning2023.csv: all 11 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 4.3e-14,True
+3 predictions,stage3_tuning2023.csv: no negative predicted shares,0,0,True
+3 predictions,stage4_test_2024.csv: rows = test_2024 rows,544,544 (0 unmatched),True
+3 predictions,stage4_test_2024.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
+3 predictions,stage4_test_2024.csv: all 2 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 2.8e-14,True
+3 predictions,stage4_test_2024.csv: no negative predicted shares,0,0,True
+3 predictions,stage4_test_2025_w01_11.csv: rows = test_2025_w01_11 rows,328,328 (0 unmatched),True
+3 predictions,stage4_test_2025_w01_11.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
+3 predictions,stage4_test_2025_w01_11.csv: all 2 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
+3 predictions,stage4_test_2025_w01_11.csv: no negative predicted shares,0,0,True
+5 final model,final_model.json tuning rmse = recomputed,3.812308,3.812308,True
+5 final model,final_model.json tuning top3_rmse = recomputed,10.041141,10.041141,True
+5 final model,final_model.json tuning mae = recomputed,1.693132,1.693132,True
+5 final model,Stage 3 final = logged final row S3-08,0,0.0e+00,True
+5 final model,S4-01: stage4_test_results table = recomputed,True,True,True
+5 final model,S4-02: stage4_test_results table = recomputed,True,True,True
+6 2026 predictions,data\processed\predict_2026_w01_09.csv SHA-256 = frozen value,472da149035bb7cb…,472da149035bb7cb…,True
+6 2026 predictions,results\predictions\predict_2026_w01_09.csv SHA-256 = frozen value,d2b4c8ff4c2354dd…,d2b4c8ff4c2354dd…,True
+6 2026 predictions,rows = 2 per raw 2026 game,272,272,True
+6 2026 predictions,every raw game has both teams,True,True,True
+6 2026 predictions,"unique (season, week, team)",0,0,True
+6 2026 predictions,no target in 2026 files (no shares exist),absent,absent,True
+6 2026 predictions,prediction rows = 2026 rows,272,272,True
+6 2026 predictions,pred_final sums to 100 per week,<= 1e-06,2.8e-14,True
+6 2026 predictions,pred_final non-negative,0,0,True
+6 2026 predictions,pred_baseline sums to 100 per week,<= 1e-06,1.4e-14,True
+6 2026 predictions,pred_baseline non-negative,0,0,True
+4 metrics,"S1-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,9.5e-16,True
+4 metrics,"S2a-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2a-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2a-03: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2a-04: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2a-05: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-03: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-04: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-05: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-06: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,7.1e-15,True
+4 metrics,"S2b-07: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2b-08: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S2c-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-03: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-04: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-05: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-06: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-07: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-08: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-09: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-10: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S2c-11: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,8.3e-17,True
+4 metrics,"S3-03: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-04: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,5.6e-17,True
+4 metrics,"S3-05: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,2.2e-16,True
+4 metrics,"S3-06: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-07: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-08: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S3-09: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S4-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S4-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S5-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S5-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True

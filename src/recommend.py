@@ -183,7 +183,7 @@ def evaluate_week(week: pd.DataFrame, pred_col: str, actual_col: str = "normaliz
 
 
 def main() -> None:  # pragma: no cover - thin CLI
-    """python recommend.py SEASON WEEK [--used KC,BUF]
+    """python recommend.py SEASON WEEK [--used KC,BUF] [--pool-size 1000]
     Fits the Stage 3 final model on 2010-2022 and prints the leverage table for a
     week that is in one of the hash-checked splits."""
     import build_splits as bs
@@ -193,23 +193,32 @@ def main() -> None:  # pragma: no cover - thin CLI
     ap = argparse.ArgumentParser()
     ap.add_argument("season", type=int)
     ap.add_argument("week", type=int)
-    ap.add_argument("--used", default="")
+    ap.add_argument("--used", default="", help="teams already used, comma-separated")
+    ap.add_argument("--pool-size", type=int, default=DEFAULT_POOL_SIZE, help="number of other entries in the pool")
     a = ap.parse_args()
     used = tuple(t for t in a.used.split(",") if t)
-    spec = json.loads(P.FINAL_MODEL_FILE.read_text())["spec"]
-    games, picks = bs.load_raw()
-    split = {s: n for n, rng in [("train_2010_2022", range(2010, 2023)), ("tune_2023", [2023]),
-                                 ("test_2024", [2024]), ("test_2025_w01_11", [2025])] for s in rng}[a.season]
-    rows = bs.load_split(split)
-    rows = rows[(rows.season == a.season) & (rows.week == a.week)]
-    feats = F.add_all_features(rows, games, picks, bs.FRANCHISE_MAP)
-    tr = P.load_train_tune_2c()[0]
-    feats["pred_share"] = P.make_model(spec).fit(tr).predict(feats)
-    t = pot_share_table(feats, "pred_share")
+    if a.season == 2026:
+        # 2026 has no Yahoo shares: use the frozen predictions (pipeline.run_predict_2026).
+        feats = pd.read_csv(P.PRED_2026_FILE).rename(columns={"pred_final": "pred_share"})
+        feats = feats[feats.week == a.week]
+        if feats.empty:
+            raise SystemExit(f"no 2026 week {a.week} in {P.PRED_2026_FILE.name}")
+    else:
+        spec = json.loads(P.FINAL_MODEL_FILE.read_text())["spec"]
+        games, picks = bs.load_raw()
+        split = {s: n for n, rng in [("train_2010_2022", range(2010, 2023)), ("tune_2023", [2023]),
+                                     ("test_2024", [2024]), ("test_2025_w01_11", [2025])] for s in rng}[a.season]
+        rows = bs.load_split(split)
+        rows = rows[(rows.season == a.season) & (rows.week == a.week)]
+        feats = F.add_all_features(rows, games, picks, bs.FRANCHISE_MAP)
+        tr = P.load_train_tune_2c()[0]
+        feats["pred_share"] = P.make_model(spec).fit(tr).predict(feats)
+    t = pot_share_table(feats, "pred_share", pool_size=a.pool_size)
     t["used"] = t.team.isin(used)
     pd.set_option("display.width", 200)
     print(t.round(4).to_string(index=False))
-    print("\nRecommended:", recommend_pot(feats, "pred_share", used)["team"])
+    print(f"\nPool of {a.pool_size} other entries; used: {', '.join(used) or 'none'}")
+    print("Recommended:", recommend_pot(feats, "pred_share", used, pool_size=a.pool_size)["team"])
 
 
 if __name__ == "__main__":

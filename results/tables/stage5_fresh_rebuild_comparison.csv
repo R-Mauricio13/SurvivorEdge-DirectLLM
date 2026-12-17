@@ -1,0 +1,86 @@
+file,match,detail
+data/processed/predict_2026_w01_09.csv,True,identical bytes (SHA-256)
+data/processed/split_manifest.csv,True,identical bytes (SHA-256)
+data/processed/test_2024.csv,True,identical bytes (SHA-256)
+data/processed/test_2025_w01_11.csv,True,identical bytes (SHA-256)
+data/processed/train_2010_2022.csv,True,identical bytes (SHA-256)
+data/processed/tune_2023.csv,True,identical bytes (SHA-256)
+results/final_model.json,True,same JSON
+results/predictions/predict_2026_freeze.json,True,same JSON
+results/predictions/predict_2026_w01_09.csv,True,max numeric diff 0.0e+00
+results/predictions/stage1_tuning2023.csv,True,max numeric diff 0.0e+00
+results/predictions/stage2a_tuning2023.csv,True,max numeric diff 0.0e+00
+results/predictions/stage2b_tuning2023.csv,True,max numeric diff 0.0e+00
+results/predictions/stage2c_tuning2023.csv,True,max numeric diff 0.0e+00
+results/predictions/stage3_tuning2023.csv,True,max numeric diff 2.1e-14
+results/predictions/stage4_test_2024.csv,True,max numeric diff 0.0e+00
+results/predictions/stage4_test_2025_w01_11.csv,True,max numeric diff 0.0e+00
+results/results_log.csv,True,max numeric diff 8.9e-16
+results/tables/predict_2026_prior_approximation_check.csv,True,max numeric diff 0.0e+00
+results/tables/predict_2026_weekly_summary.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_column_profile.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_key_ranges.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_unmatched_after_code_map.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_unmatched_raw_codes.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_weekly_totals.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_weekly_totals_by_season.csv,True,max numeric diff 0.0e+00
+results/tables/stage0_weeks_per_season.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_code_audit_all.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_code_audit_checks.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_code_audit_mapped_franchises.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_code_audit_relocated_franchises.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_key_checks.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_metrics.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_model_coefficients.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_row_counts.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_row_counts_with_vs_without_code_map.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_rows_lost_without_code_map.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_schema_lineup.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_unmatched_reasons.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_unmatched_rows.csv,True,max numeric diff 0.0e+00
+results/tables/stage1_weeks_with_share_lost_in_join.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_deltas.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_metrics.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_rows_dropped_each_rule_alone.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_rows_dropped_sequential_all_rules.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_split_manifest.csv,True,max numeric diff 0.0e+00
+results/tables/stage2a_training_profiles.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_deltas.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_feature_profiles_train.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_final_coefficients.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_games_with_overround_below_1.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_grid_tuning2023.csv,True,max numeric diff 0.0e+00
+results/tables/stage2b_target_transform_profile_train.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_feature_correlations_train.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_feature_profiles_train.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_final_coefficients.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_final_vs_2b.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_greedy_path.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_lag_example_KC_2017.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_single_changes.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_stability_by_season.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_stability_summary.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_timing_audit.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_vif_train.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_weekday_timing_check_2023.csv,True,max numeric diff 0.0e+00
+results/tables/stage2c_weekday_timing_check_pooled_2014_2023.csv,True,max numeric diff 0.0e+00
+results/tables/stage3_deltas.csv,True,max numeric diff 8.9e-16
+results/tables/stage3_final_coefficients.csv,True,max numeric diff 0.0e+00
+results/tables/stage3_grid_tuning2023.csv,True,max numeric diff 3.6e-15
+results/tables/stage3_model1_grid_ranked.csv,True,max numeric diff 0.0e+00
+results/tables/stage3_stability_by_season.csv,True,max numeric diff 0.0e+00
+results/tables/stage3_timing_audit_added_features.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_error_by_opponent_strength.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_recommendation_summary.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_recommendation_tool_vs_chalk.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_recommendations_by_week.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_rmse_range_2014_2023.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_test_results.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_test_vs_2023_difficulty.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_test_vs_2023_metrics.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_test_vs_2023_model_gain.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_weekly_rmse.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_worked_example_2023_w5_decomposition.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_worked_example_2023_w5_outcome.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_worked_example_2023_w5_ranking.csv,True,max numeric diff 0.0e+00
+results/tables/stage4_worst_errors.csv,True,max numeric diff 0.0e+00
