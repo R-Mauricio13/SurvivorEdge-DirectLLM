@@ -1,0 +1,67 @@
+== nflverse_regular_season_2010_2025.csv ==
+<class 'pandas.core.frame.DataFrame'>
+RangeIndex: 4175 entries, 0 to 4174
+Data columns (total 46 columns):
+ #   Column            Non-Null Count  Dtype  
+---  ------            --------------  -----  
+ 0   game_id           4175 non-null   object 
+ 1   season            4175 non-null   int64  
+ 2   game_type         4175 non-null   object 
+ 3   week              4175 non-null   int64  
+ 4   gameday           4175 non-null   object 
+ 5   weekday           4175 non-null   object 
+ 6   gametime          4175 non-null   object 
+ 7   away_team         4175 non-null   object 
+ 8   away_score        4175 non-null   int64  
+ 9   home_team         4175 non-null   object 
+ 10  home_score        4175 non-null   int64  
+ 11  location          4175 non-null   object 
+ 12  result            4175 non-null   int64  
+ 13  total             4175 non-null   int64  
+ 14  overtime          4175 non-null   int64  
+ 15  old_game_id       4175 non-null   int64  
+ 16  gsis              4175 non-null   int64  
+ 17  nfl_detail_id     272 non-null    object 
+ 18  pfr               4175 non-null   object 
+ 19  pff               3360 non-null   float64
+ 20  espn              4175 non-null   int64  
+ 21  ftn               1598 non-null   float64
+ 22  away_rest         4175 non-null   int64  
+ 23  home_rest         4175 non-null   int64  
+ 24  away_moneyline    4174 non-null   float64
+ 25  home_moneyline    4174 non-null   float64
+ 26  spread_line       4175 non-null   float64
+ 27  away_spread_odds  4174 non-null   float64
+ 28  home_spread_odds  4174 non-null   float64
+ 29  total_line        4175 non-null   float64
+ 30  under_odds        4174 non-null   float64
+ 31  over_odds         4174 non-null   float64
+ 32  div_game          4175 non-null   int64  
+ 33  roof              4175 non-null   object 
+ 34  surface           4131 non-null   object 
+ 35  temp              2827 non-null   float64
+ 36  wind              2827 non-null   float64
+ 37  away_qb_id        4175 non-null   object 
+ 38  home_qb_id        4175 non-null   object 
+ 39  away_qb_name      4175 non-null   object 
+ 40  home_qb_name      4175 non-null   object 
+ 41  away_coach        4175 non-null   object 
+ 42  home_coach        4175 non-null   object 
+ 43  referee           4174 non-null   object 
+ 44  stadium_id        4175 non-null   object 
+ 45  stadium           4175 non-null   object 
+dtypes: float64(12), int64(13), object(21)
+memory usage: 1.5+ MB
+
+== yahoo_reported_pick_shares_2010_2025.csv ==
+<class 'pandas.core.frame.DataFrame'>
+RangeIndex: 8293 entries, 0 to 8292
+Data columns (total 4 columns):
+ #   Column          Non-Null Count  Dtype  
+---  ------          --------------  -----  
+ 0   season          8293 non-null   int64  
+ 1   week            8293 non-null   int64  
+ 2   team            8293 non-null   object 
+ 3   yahoo_pick_pct  8293 non-null   float64
+dtypes: float64(1), int64(2), object(1)
+memory usage: 259.3+ KB
