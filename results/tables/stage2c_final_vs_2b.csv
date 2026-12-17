@@ -1,0 +1,3 @@
+model,features,rmse,top3_rmse,mae,rows,weeks
+2b final,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home",5.718156378519152,15.484224736483423,2.5997585172436657,544,18
+2c final,"win_prob, week_rank, win_logit_week_z, prior_share, prior_max_share, week_num",4.91398527421705,13.420609360748873,2.289025774257577,544,18

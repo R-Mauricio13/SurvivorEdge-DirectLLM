@@ -22,4 +22,5 @@ Locally: `pip install -r requirements.txt`, then `python src/pipeline.py`.
 | 0 Data discovery | done |
 | 1 Data integration | done |
 | 2a Cleaning (splits written and hashed) | done |
-| 2b Transformation | in review |
+| 2b Transformation | done |
+| 2c Feature selection | in review (committed) |

@@ -1,0 +1,5 @@
+step,applied,change,rmse_before,rmse_after,diff,features
+1,S2c-05,drop is_home,5.718156378519152,5.402114493847166,-0.3160418846719857,"win_prob, week_rank, gap_to_week_max, win_logit_week_z"
+2,S2c-06,"add prior usage (prior_share, prior_max_share)",5.402114493847166,5.123423938658283,-0.2786905551888825,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, prior_share, prior_max_share"
+3,S2c-09,add week number,5.123423938658283,4.917428977449538,-0.20599496120874505,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, prior_share, prior_max_share, week_num"
+4,S2c-02,drop gap_to_week_max,4.917428977449538,4.91398527421705,-0.0034437032324881045,"win_prob, week_rank, win_logit_week_z, prior_share, prior_max_share, week_num"

@@ -1,0 +1,11 @@
+| step_id | change | features | baseline_rmse | new_rmse | diff_rmse | baseline_top3_rmse | new_top3_rmse | diff_top3_rmse | baseline_mae | new_mae | diff_mae | eval_rows | eval_weeks | kept |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S2c-01 | drop win_logit_week_z | win_prob, week_rank, gap_to_week_max, is_home | 5.7182 | 5.7791 | +0.0610 | 15.4842 | 15.9320 | +0.4478 | 2.5998 | 2.7256 | +0.1258 | 544 | 18 | N |
+| S2c-02 | drop gap_to_week_max | win_prob, week_rank, win_logit_week_z, is_home | 5.7182 | 5.7132 | -0.0049 | 15.4842 | 15.4756 | -0.0087 | 2.5998 | 2.6005 | +0.0007 | 544 | 18 | Y (in final) |
+| S2c-03 | drop week_rank | win_prob, gap_to_week_max, win_logit_week_z, is_home | 5.7182 | 5.7600 | +0.0419 | 15.4842 | 15.5534 | +0.0692 | 2.5998 | 2.5928 | -0.0069 | 544 | 18 | N |
+| S2c-04 | drop win_prob | week_rank, gap_to_week_max, win_logit_week_z, is_home | 5.7182 | 5.7288 | +0.0106 | 15.4842 | 15.4861 | +0.0019 | 2.5998 | 2.5734 | -0.0263 | 544 | 18 | N |
+| S2c-05 | drop is_home | win_prob, week_rank, gap_to_week_max, win_logit_week_z | 5.7182 | 5.4021 | -0.3160 | 15.4842 | 14.6155 | -0.8687 | 2.5998 | 2.4703 | -0.1295 | 544 | 18 | Y (in final) |
+| S2c-06 | add prior usage (prior_share, prior_max_share) | win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home, prior_share, prior_max_share | 5.7182 | 5.4068 | -0.3113 | 15.4842 | 14.6868 | -0.7974 | 2.5998 | 2.4782 | -0.1215 | 544 | 18 | Y (in final) |
+| S2c-07 | add game context (divisional, neutral, Thursday, primetime) | win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home, is_divisional, is_neutral, is_thursday, is_primetime | 5.7182 | 5.7722 | +0.0540 | 15.4842 | 15.5690 | +0.0848 | 2.5998 | 2.6047 | +0.0050 | 544 | 18 | N |
+| S2c-08 | add week competition (n strong favourites, week top prob) | win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home, week_n_strong_favs, week_top_prob | 5.7182 | 5.7150 | -0.0032 | 15.4842 | 15.4772 | -0.0070 | 2.5998 | 2.5993 | -0.0004 | 544 | 18 | N |
+| S2c-09 | add week number | win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home, week_num | 5.7182 | 5.7152 | -0.0030 | 15.4842 | 15.4784 | -0.0058 | 2.5998 | 2.5992 | -0.0006 | 544 | 18 | Y (in final) |

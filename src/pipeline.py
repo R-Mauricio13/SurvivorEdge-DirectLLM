@@ -434,12 +434,303 @@ def run_stage2b(show: bool = True) -> dict:
         print("\n== Final 2b model coefficients ==\n", coefs.round(4).to_string(index=False))
     return out
 
+
+# ====================================================================== Stage 2c
+
+FIGS_2C = ev.RESULTS / "figures" / "stage2c"
+BASE_2C_COLS = list(F.FEATURE_SETS["within_week"])   # Stage 2b final
+BASE_2C_TARGET = "log_eps0.1"
+GROUPS_2C = {
+    "prior usage": ["prior_share", "prior_max_share"],
+    "game context": ["is_divisional", "is_neutral", "is_thursday", "is_primetime"],
+    "week competition": ["week_n_strong_favs", "week_top_prob"],
+    "week number": ["week_num"],
+}
+# One change each against the 2b final feature set: (id, change, op, columns)
+CANDIDATES_2C = [
+    ("S2c-01", "drop win_logit_week_z", "drop", ["win_logit_week_z"]),
+    ("S2c-02", "drop gap_to_week_max", "drop", ["gap_to_week_max"]),
+    ("S2c-03", "drop week_rank", "drop", ["week_rank"]),
+    ("S2c-04", "drop win_prob", "drop", ["win_prob"]),
+    ("S2c-05", "drop is_home", "drop", ["is_home"]),
+    ("S2c-06", "add prior usage (prior_share, prior_max_share)", "add", GROUPS_2C["prior usage"]),
+    ("S2c-07", "add game context (divisional, neutral, Thursday, primetime)", "add", GROUPS_2C["game context"]),
+    ("S2c-08", "add week competition (n strong favourites, week top prob)", "add", GROUPS_2C["week competition"]),
+    ("S2c-09", "add week number", "add", GROUPS_2C["week number"]),
+]
+
+
+def _apply(cols: list[str], op: str, change: list[str]) -> list[str]:
+    return [c for c in cols if c not in change] if op == "drop" else cols + [c for c in change if c not in cols]
+
+
+def load_train_tune_2c() -> tuple[pd.DataFrame, pd.DataFrame]:
+    games, picks = bs.load_raw()
+    f = lambda d: F.add_all_features(d, games, picks, bs.FRANCHISE_MAP)
+    return f(bs.load_split("train_2010_2022")), f(bs.load_split("tune_2023"))
+
+
+def _score(tr, tu, cols, tt=BASE_2C_TARGET):
+    m = LinearModel(cols, tt).fit(tr)
+    p = m.predict(tu)
+    return m, p, ev.metrics(tu.assign(pred=p), "pred")
+
+
+def stability_by_season(tr: pd.DataFrame, tu: pd.DataFrame, path: pd.DataFrame,
+                        first: int = 2014) -> pd.DataFrame:
+    """Diagnostic only (decisions stay on 2023): for each change on the greedy path,
+    train on all seasons before s and score season s, with the feature set before
+    vs after that change. Uses training seasons and 2023 only; never the test splits."""
+    rows, before = [], list(BASE_2C_COLS)
+    for r in path.itertuples():
+        after = r.features.split(", ")
+        for s in range(first, TUNE_SEASON + 1):
+            fit = tr[tr.season < s]
+            ev_rows = (tu if s == TUNE_SEASON else tr)
+            ev_rows = ev_rows[ev_rows.season == s]
+            a = _score(fit, ev_rows, before)[2]["rmse"]
+            b = _score(fit, ev_rows, after)[2]["rmse"]
+            rows.append({"change": r.applied, "season": s, "rmse_before": a, "rmse_after": b, "diff": b - a})
+        before = after
+    t = pd.DataFrame(rows)
+    summary = t.groupby("change", sort=False).agg(
+        seasons=("season", "size"), seasons_improved=("diff", lambda d: int((d < 0).sum())),
+        mean_diff=("diff", "mean"), diff_2023=("diff", "last")).reset_index()
+    return t, summary
+
+
+AUDIT_CUTOFFS = [(2023, w) for w in range(1, 18)] + [(2011, 14), (2015, 8), (2017, 3), (2020, 4), (2022, 16)]
+
+
+def run_timing_audit(show: bool = True) -> pd.DataFrame:
+    """Rule (user): no feature may use later-in-season information unless lagged to
+    the previous week. Scramble-test every candidate feature plus two leaky controls."""
+    games, picks = bs.load_raw()
+    rows = pd.concat([bs.load_split("train_2010_2022"), bs.load_split("tune_2023")], ignore_index=True)
+    audit = F.timing_audit(rows, games, picks, bs.FRANCHISE_MAP, AUDIT_CUTOFFS)
+    ev.save_table(audit, "stage2c_timing_audit")
+    # Worked example of the lag: KC 2017 weeks 1-7.
+    ex = F.add_leaky_controls(F.add_all_features(
+        rows[(rows.season == 2017)], games, picks, bs.FRANCHISE_MAP), picks, bs.FRANCHISE_MAP)
+    ex = ex[ex.team == "KC"].sort_values("week").head(7)
+    p = picks.copy()
+    p["team"] = p["team"].replace(bs.FRANCHISE_MAP)
+    p["share_this_week"] = 100 * p.yahoo_pick_pct / p.groupby(["season", "week"]).yahoo_pick_pct.transform("sum")
+    ex = ex.merge(p[["season", "week", "team", "share_this_week"]], on=["season", "week", "team"])
+    ex = ex[["season", "week", "team", "share_this_week", "prior_share", "prior_max_share", "control_unlagged_cumsum"]]
+    ev.save_table(ex.reset_index(drop=True), "stage2c_lag_example_KC_2017")
+    if show:
+        pd.set_option("display.width", 250, "display.max_colwidth", 60)
+        print(f"== Timing audit: {len(AUDIT_CUTOFFS)} cutoffs; later weeks scrambled / own-week share scrambled ==\n",
+              audit[["feature", "role", "latest_information", "lag", "max_change_when_later_weeks_scrambled",
+                     "max_change_when_own_week_share_scrambled", "verdict"]].to_string(index=False))
+        print("\n== How prior usage is lagged (KC 2017; 2017 W4 is in the raw Yahoo file although R1 dropped it from the split) ==\n",
+              ex.round(3).to_string(index=False))
+    return audit
+
+
+WITHIN_WEEK_2C = ["week_rank", "gap_to_week_max", "win_logit_week_z", "week_n_strong_favs", "week_top_prob"]
+DAY_GROUP = {"Thursday": "Thu/Sat", "Saturday": "Thu/Sat", "Sunday": "Sun/Mon", "Monday": "Sun/Mon"}
+
+
+def _group_metrics(d: pd.DataFrame, pred: str) -> pd.DataFrame:
+    """RMSE/MAE per weekday group; top-3 RMSE over the week's top-3 rows that fall in the group."""
+    d = d.assign(err=d[pred] - d["normalized_pick_pct"], top3=ev.top3_mask(d))
+    rows = []
+    for gname, g in d.groupby("day_group"):
+        t = g[g.top3]
+        rows.append({"day_group": gname, "rows": len(g), "rmse": float(np.sqrt((g.err ** 2).mean())),
+                     "mae": float(g.err.abs().mean()), "top3_rows": len(t),
+                     "top3_rmse": float(np.sqrt((t.err ** 2).mean())) if len(t) else np.nan})
+    return pd.DataFrame(rows)
+
+
+def weekday_timing_check(tr: pd.DataFrame, tu: pd.DataFrame, final_cols: list[str]) -> dict:
+    """Closing lines are treated as known for the whole week. If that assumption
+    mattered, the within-week features (which use other games' closing lines) should
+    help early-week rows (Thursday/Saturday, whose picks lock before most lines close)
+    differently from Sunday/Monday rows. Compare the 2c final model with and without
+    them, by weekday group. Predictions are made for the whole week (so weeks still
+    sum to 100), then scored by group."""
+    games, _ = bs.load_raw()
+    day = games[["game_id", "weekday"]]
+    without = [c for c in final_cols if c not in WITHIN_WEEK_2C]
+    removed = [c for c in final_cols if c in WITHIN_WEEK_2C]
+
+    def by_group(fit, rows):
+        rows = rows.merge(day, on="game_id", how="left", validate="many_to_one")
+        rows["day_group"] = rows["weekday"].map(DAY_GROUP).fillna("other (" + rows["weekday"] + ")")
+        out = []
+        for name, cols in [("with within-week", final_cols), ("without within-week", without)]:
+            p = LinearModel(cols, BASE_2C_TARGET).fit(fit).predict(rows)
+            out.append(_group_metrics(rows.assign(pred=p), "pred").assign(model=name))
+            out.append(pd.DataFrame([{"day_group": "all", **ev.metrics(rows.assign(pred=p), "pred"),
+                                      "model": name}]).rename(columns={"weeks": "_w"}).drop(columns="_w"))
+        t = pd.concat(out, ignore_index=True)
+        w = t.pivot_table(index="day_group", columns="model", values=["rows", "rmse", "top3_rmse", "mae"])
+        w.columns = [f"{v} {m}" for v, m in w.columns]
+        w = w.reset_index()
+        w["rows"] = w["rows with within-week"].astype(int)
+        w["rmse_diff (with - without)"] = w["rmse with within-week"] - w["rmse without within-week"]
+        w["rmse_pct_change"] = 100 * w["rmse_diff (with - without)"] / w["rmse without within-week"]
+        w["mae_diff (with - without)"] = w["mae with within-week"] - w["mae without within-week"]
+        return w[["day_group", "rows", "rmse without within-week", "rmse with within-week",
+                  "rmse_diff (with - without)", "rmse_pct_change", "top3_rmse without within-week",
+                  "top3_rmse with within-week", "mae without within-week", "mae with within-week",
+                  "mae_diff (with - without)"]]
+
+    t2023 = by_group(tr, tu)
+    # Diagnostic with more rows: train on seasons < s, score s, s = 2014..2023, pooled.
+    pooled = []
+    for s in range(2014, TUNE_SEASON + 1):
+        rows = (tu if s == TUNE_SEASON else tr)
+        rows = rows[rows.season == s].merge(day, on="game_id", how="left")
+        rows["day_group"] = rows["weekday"].map(DAY_GROUP).fillna("other")
+        fit = tr[tr.season < s]
+        for name, cols in [("with", final_cols), ("without", without)]:
+            p = LinearModel(cols, BASE_2C_TARGET).fit(fit).predict(rows.drop(columns="weekday"))
+            pooled.append(rows[["day_group"]].assign(model=name, sq=(p - rows["normalized_pick_pct"]) ** 2))
+    pooled = pd.concat(pooled)
+    pooled = (pooled.groupby(["day_group", "model"]).agg(rows=("sq", "size"), rmse=("sq", lambda x: np.sqrt(x.mean())))
+              .reset_index().pivot(index="day_group", columns="model", values=["rows", "rmse"]))
+    pooled.columns = [f"{v}_{m}" for v, m in pooled.columns]
+    pooled = pooled.reset_index()
+    pooled["rows"] = pooled["rows_with"].astype(int)
+    pooled["rmse_diff (with - without)"] = pooled["rmse_with"] - pooled["rmse_without"]
+    pooled["rmse_pct_change"] = 100 * pooled["rmse_diff (with - without)"] / pooled["rmse_without"]
+    pooled = pooled[["day_group", "rows", "rmse_without", "rmse_with", "rmse_diff (with - without)", "rmse_pct_change"]]
+    return {"tune2023": t2023, "pooled_2014_2023": pooled, "removed": removed, "without": without}
+
+
+def run_stage2c(show: bool = True) -> dict:
+    audit = run_timing_audit(show=show)
+    failed = audit[(audit.role == "model candidate") & (audit.verdict != "pass: no later-in-season information")]
+    if len(failed):
+        raise ValueError(f"features using later-in-season information: {list(failed.feature)}")
+    tr, tu = load_train_tune_2c()
+    new_cols = [c for g in GROUPS_2C.values() for c in g]
+
+    prof = F.feature_profile(tr, BASE_2C_COLS + new_cols, "normalized_pick_pct")
+    prof.insert(1, "set", ["2b final"] * len(BASE_2C_COLS) + ["2c candidate"] * len(new_cols))
+    ev.save_table(prof, "stage2c_feature_profiles_train")
+    corr_all = tr[BASE_2C_COLS + new_cols].corr().round(3)
+    ev.save_table(corr_all.reset_index(names="feature") if hasattr(corr_all, "reset_index") else corr_all,
+                  "stage2c_feature_correlations_train")
+
+    base_m, base_p, base = _score(tr, tu, BASE_2C_COLS)
+    preds = tu[["season", "week", "game_id", "team", "normalized_pick_pct"]].assign(pred_2b_final=base_p)
+    rows, single = [], {}
+    for sid, change, op, cols in CANDIDATES_2C:
+        new = _apply(BASE_2C_COLS, op, cols)
+        m, p, sc = _score(tr, tu, new)
+        preds[f"pred_{sid}"] = p
+        single[sid] = sc
+        rows.append({"step_id": sid, "change": change, "features": ", ".join(new), **ev.compare(base, sc)})
+    single_tbl = pd.DataFrame(rows)
+
+    # Greedy selection on 2023: apply the best remaining single change while it lowers RMSE.
+    cur, cur_sc, used, path = list(BASE_2C_COLS), base, set(), []
+    while True:
+        trial = []
+        for sid, change, op, cols in CANDIDATES_2C:
+            if sid in used:
+                continue
+            cand = _apply(cur, op, cols)
+            if cand == cur:
+                continue
+            trial.append((_score(tr, tu, cand)[2], sid, change, cand))
+        better = [t for t in trial if t[0]["rmse"] < cur_sc["rmse"]]
+        if not better:
+            break
+        sc, sid, change, cand = min(better, key=lambda t: t[0]["rmse"])
+        path.append({"step": len(path) + 1, "applied": sid, "change": change, "rmse_before": cur_sc["rmse"],
+                     "rmse_after": sc["rmse"], "diff": sc["rmse"] - cur_sc["rmse"], "features": ", ".join(cand)})
+        cur, cur_sc = cand, sc
+        used.add(sid)
+    path = pd.DataFrame(path)
+    final_cols = cur
+    final_m, final_p, final_sc = _score(tr, tu, final_cols)
+    preds["pred_2c_final"] = final_p
+    preds.to_csv(ev.PREDICTIONS / "stage2c_tuning2023.csv", index=False)
+
+    for r in single_tbl.itertuples():
+        kept = "Y (in final)" if r.step_id in used else "N"
+        log = ev.log_result(r.step_id, "2c feature selection", r.change, "tuning 2023",
+                            ev.compare(base, single[r.step_id]), kept=kept,
+                            notes="baseline = 2b final (p, week rank, gap to max, week z of logit, home; "
+                                  "log(y+0.1) target); OLS trained 2010-2022")
+    single_tbl["kept"] = single_tbl["step_id"].map(lambda s: "Y (in final)" if s in used else "N")
+    final_change = "Greedy combination on 2023: " + (", ".join(path["applied"]) if len(path) else "no change")
+    cmp_final = ev.compare(base, final_sc)
+    log = ev.log_result("S2c-10", "2c feature selection", final_change, "tuning 2023", cmp_final,
+                        kept="Y (final 2c)", notes="final features: " + ", ".join(final_cols))
+    ev.save_table(single_tbl, "stage2c_single_changes")
+    ev.save_table(path, "stage2c_greedy_path")
+    vifs = F.vif(tr, BASE_2C_COLS).rename(columns={"vif": "vif_2b_final"}).merge(
+        F.vif(tr, final_cols).rename(columns={"vif": "vif_2c_final"}), on="feature", how="outer")
+    ev.save_table(vifs, "stage2c_vif_train")
+    coefs = final_m.coefficients().rename_axis("term").rename("coef").reset_index()
+    ev.save_table(coefs, "stage2c_final_coefficients")
+    final_tbl = pd.DataFrame([{"model": "2b final", "features": ", ".join(BASE_2C_COLS), **base},
+                              {"model": "2c final", "features": ", ".join(final_cols), **final_sc}])
+    ev.save_table(final_tbl, "stage2c_final_vs_2b")
+    wk = weekday_timing_check(tr, tu, final_cols)
+    ev.save_table(wk["tune2023"], "stage2c_weekday_timing_check_2023")
+    ev.save_table(wk["pooled_2014_2023"], "stage2c_weekday_timing_check_pooled_2014_2023")
+    wo_sc = _score(tr, tu, wk["without"])[2]
+    log = ev.log_result("S2c-11", "2c feature selection",
+                        "Timing check: remove the within-week features (" + ", ".join(wk["removed"]) +
+                        ") from the 2c final; by-weekday breakdown in stage2c_weekday_timing_check_2023",
+                        "tuning 2023", ev.compare(final_sc, wo_sc), kept="N (within-week features kept)",
+                        notes="baseline = 2c final; see D2c-08")
+    stab, stab_sum = stability_by_season(tr, tu, path)
+    ev.save_table(stab, "stage2c_stability_by_season")
+    ev.save_table(stab_sum, "stage2c_stability_summary")
+
+    FIGS_2C.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(1, 2, figsize=(15, 5.5), gridspec_kw={"width_ratios": [1.1, 1]})
+    im = ax[0].imshow(corr_all.to_numpy(), cmap="RdBu_r", vmin=-1, vmax=1)
+    ax[0].set_xticks(range(len(corr_all)), corr_all.columns, rotation=75, fontsize=8)
+    ax[0].set_yticks(range(len(corr_all)), corr_all.index, fontsize=8)
+    ax[0].set_title("Feature correlations (training 2010-2022)")
+    fig.colorbar(im, ax=ax[0], fraction=0.04)
+    d = single_tbl.set_index("step_id")["diff_rmse"]
+    ax[1].barh(d.index[::-1], d.values[::-1], color=["#4C72B0" if v < 0 else "#C44E52" for v in d.values[::-1]])
+    ax[1].axvline(0, color="black", lw=0.8)
+    ax[1].set(title="RMSE change vs 2b final, one change each (2023)", xlabel="new - baseline RMSE")
+    fig.tight_layout()
+    fig.savefig(FIGS_2C / "feature_selection.png", dpi=110)
+    plt.close(fig)
+
+    out = {"train": tr, "tune": tu, "profiles": prof, "corr": corr_all, "single": single_tbl,
+           "path": path, "final_cols": final_cols, "final": final_tbl, "vif": vifs, "coefs": coefs, "log": log,
+           "stability": stab, "stability_summary": stab_sum, "timing_audit": audit, "weekday_check": wk}
+    if show:
+        pd.set_option("display.width", 250, "display.max_colwidth", 120)
+        print("== Candidate features on training rows ==\n", prof.round(3).to_string(index=False))
+        print("\n== VIF (training) ==\n", vifs.round(2).to_string(index=False))
+        print("\n== One change each vs 2b final (tuning 2023) ==\n",
+              ev._fmt(single_tbl[["step_id", "change", "baseline_rmse", "new_rmse", "diff_rmse", "new_top3_rmse",
+                                  "diff_top3_rmse", "new_mae", "diff_mae", "kept"]]).to_string(index=False))
+        print("\n== Greedy path ==\n", path.drop(columns="features").round(4).to_string(index=False) if len(path) else "none")
+        print("\n== Final ==\n", final_tbl.round(4).to_string(index=False))
+        print("\n== Weekday timing check, tuning 2023: 2c final with vs without within-week features ==\n",
+              wk["tune2023"].round(4).to_string(index=False))
+        print("\n== Same check pooled 2014-2023 (train on seasons < s; diagnostic) ==\n",
+              wk["pooled_2014_2023"].round(4).to_string(index=False))
+        print("\n== Stability check (diagnostic): train on seasons < s, score s, before vs after each change ==\n",
+              stab_sum.round(4).to_string(index=False))
+        print("\n== Final coefficients ==\n", coefs.round(4).to_string(index=False))
+    return out
+
 if __name__ == "__main__":
     import sys
-    stages = sys.argv[1:] or ["1", "2a", "2b"]
+    stages = sys.argv[1:] or ["1", "2a", "2b", "2c"]
     if "1" in stages:
         run_stage1()
     if "2a" in stages:
         run_stage2a()
     if "2b" in stages:
         run_stage2b()
+    if "2c" in stages:
+        run_stage2c()
