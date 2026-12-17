@@ -20,4 +20,5 @@ Locally: `pip install -r requirements.txt`, then `python src/pipeline.py`.
 | Stage | Status |
 |---|---|
 | 0 Data discovery | done |
-| 1 Data integration | in review |
+| 1 Data integration | done |
+| 2a Cleaning (splits written and hashed) | in review |

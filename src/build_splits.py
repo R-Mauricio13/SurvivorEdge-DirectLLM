@@ -216,3 +216,209 @@ def add_target(df: pd.DataFrame, src: str = "yahoo_pick_pct",
 def save_integrated(df: pd.DataFrame, report: dict, out_dir: Path = PROCESSED) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / "integrated_team_weeks.csv", index=False)
+
+
+# ====================================================================== Stage 2a
+# Cleaning rules (interpretations set by the user, decisions D2a-01..03, D2a-05):
+#
+# R3  BEFORE the join, on both raw files: drop 2025 weeks 12-18 (projected
+#     shares). Removes the 216 nflverse team rows (108 games) of those weeks;
+#     the Yahoo file has 0 rows there.
+# R1  AFTER the join: keep only weeks where every team that played (per
+#     nflverse) has a reported share and both closing moneylines; otherwise the
+#     whole week is dropped.
+# R2  The [98, 102] window is checked on the FULL reported Yahoo total of each
+#     week (bye-team rows included), before any row is removed; weeks outside
+#     are dropped. Kept weeks are rescaled to 100 after the join over the teams
+#     that played only, so a share Yahoo reported for a team with no game
+#     (NE 2020 W5 1.6%, BUF/CIN 2022 W17 0.1%) is dropped and the week kept.
+# C4  Claude's proposal (drop the weeks with such shares). REJECTED by the user;
+#     kept only so its measured row in the results log stays reproducible.
+
+import hashlib
+import json
+
+GIVEN_RULES = ("R1", "R2", "R3")
+REJECTED_RULES = ("C4",)
+RULE_NAMES = {
+    "R1": "keep only weeks where every playing team has a share and both moneylines",
+    "R2": "window [98, 102] on the full Yahoo weekly total; rescale over playing teams to 100",
+    "R3": "drop projected-share weeks 2025 W12-18 from both files before the join",
+    "C4": "drop weeks with a nonzero Yahoo share on a team with no game (rejected)",
+}
+WEEK = ["season", "week"]
+BAND = (98.0, 102.0)
+PROJECTED = (2025, 12, 18)
+
+SPLITS = [  # name, rule
+    ("train_2010_2022", lambda d: d.season.between(2010, 2022)),
+    ("tune_2023", lambda d: d.season == 2023),
+    ("test_2024", lambda d: d.season == 2024),
+    ("test_2025_w01_11", lambda d: (d.season == 2025) & d.week.between(1, 11)),
+]
+SPLIT_COLS = ["season", "week", "game_id", "team", "opponent", "side",
+              "team_closing_moneyline", "opponent_closing_moneyline",
+              "yahoo_pick_pct", "normalized_pick_pct"]
+LOG_COLS = ["rule", "applied", "nflverse_team_rows_removed", "yahoo_rows_removed",
+            "joined_rows_dropped", "weeks_dropped", "weeks", "note"]
+
+
+def _weeks_str(weeks: pd.DataFrame) -> tuple[int, str]:
+    wk = sorted({(int(a), int(b)) for a, b in weeks[WEEK].drop_duplicates().itertuples(index=False)})
+    return len(wk), "; ".join(f"{a} W{b}" for a, b in wk)
+
+
+def _projected(d: pd.DataFrame) -> pd.Series:
+    s, lo, hi = PROJECTED
+    return (d["season"] == s) & d["week"].between(lo, hi)
+
+
+def apply_r3(games: pd.DataFrame, picks: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """R3 on both raw files, before the join."""
+    g_drop, p_drop = _projected(games), _projected(picks)
+    joined_lost = len(integrate(games[g_drop], picks[p_drop])[0]) if g_drop.any() and p_drop.any() else 0
+    n, wk = _weeks_str(pd.concat([games.loc[g_drop, WEEK], picks.loc[p_drop, WEEK]]))
+    row = {"rule": "R3", "applied": "before join (both files)",
+           "nflverse_team_rows_removed": int(2 * g_drop.sum()), "yahoo_rows_removed": int(p_drop.sum()),
+           "joined_rows_dropped": joined_lost, "weeks_dropped": n, "weeks": wk,
+           "note": f"{int(g_drop.sum())} nflverse games; Yahoo file has no rows in these weeks"}
+    return games[~g_drop].reset_index(drop=True), picks[~p_drop].reset_index(drop=True), row
+
+
+def week_completeness(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """Per nflverse week: teams that played vs. teams in df with a share and
+    both moneylines."""
+    expected = games_to_team_rows(games).groupby(WEEK).size().rename("teams_played")
+    ok = df["yahoo_pick_pct"].notna() & df[["team_closing_moneyline",
+                                            "opponent_closing_moneyline"]].notna().all(axis=1)
+    complete = df[ok].groupby(WEEK).size().rename("teams_complete")
+    w = pd.concat([expected, complete], axis=1).fillna(0).astype(int).reset_index()
+    w["complete"] = w["teams_played"] == w["teams_complete"]
+    return w
+
+
+def shares_on_unplayed_teams(games: pd.DataFrame, picks: pd.DataFrame,
+                             code_map: dict = FRANCHISE_MAP) -> pd.DataFrame:
+    """Yahoo rows with a nonzero share for a team that had no game that week."""
+    tr = reconcile_codes(games_to_team_rows(games), code_map)[KEY]
+    p = reconcile_codes(picks, code_map)
+    m = p.merge(tr, on=KEY, how="left", indicator=True)
+    bad = m[(m["_merge"] == "left_only") & (m["yahoo_pick_pct"] > 0)]
+    return bad[KEY + ["yahoo_pick_pct"]].reset_index(drop=True)
+
+
+def yahoo_weekly_totals(picks: pd.DataFrame) -> pd.DataFrame:
+    """Full reported total per week, bye-team rows included."""
+    return picks.groupby(WEEK)["yahoo_pick_pct"].sum().rename("yahoo_total").reset_index()
+
+
+def _drop_weeks(df: pd.DataFrame, weeks: pd.DataFrame) -> pd.DataFrame:
+    if weeks.empty:
+        return df
+    key = weeks[WEEK].drop_duplicates().assign(_drop=True)
+    m = df.merge(key, on=WEEK, how="left")
+    return m[m["_drop"].isna()].drop(columns="_drop")
+
+
+def clean(df: pd.DataFrame, games: pd.DataFrame, picks: pd.DataFrame,
+          rules=GIVEN_RULES) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Post-join rules on the integrated table, in order R1, C4, R2.
+    `games`/`picks` are the files the join was built from (after R3 if it ran).
+    Adds `normalized_pick_pct` (always: share rescaled to 100 over the joined,
+    i.e. playing, teams) and `train_target` (normalized if R2 is on, else the raw
+    reported share). Returns (rows, log)."""
+    out, log = df.copy(), []
+
+    def record(rule, before, after, weeks, note=""):
+        n, wk = _weeks_str(weeks)
+        log.append({"rule": rule, "applied": "after join", "nflverse_team_rows_removed": 0,
+                    "yahoo_rows_removed": 0, "joined_rows_dropped": len(before) - len(after),
+                    "weeks_dropped": n, "weeks": wk, "note": note})
+
+    if "R1" in rules:
+        wc = week_completeness(out, games)
+        bad = wc[~wc["complete"]]
+        present = bad.merge(out[WEEK].drop_duplicates(), on=WEEK)  # weeks with rows to drop
+        new = _drop_weeks(out, bad[WEEK])
+        record("R1", out, new, present)
+        out = new
+    if "C4" in rules:
+        bad = shares_on_unplayed_teams(games, picks)[WEEK].drop_duplicates()
+        present = bad.merge(out[WEEK].drop_duplicates(), on=WEEK)
+        new = _drop_weeks(out, bad)
+        record("C4", out, new, present)
+        out = new
+    if "R2" in rules:
+        tot = yahoo_weekly_totals(picks)
+        outside = tot[~tot["yahoo_total"].between(*BAND)]
+        present = outside.merge(out[WEEK].drop_duplicates(), on=WEEK)
+        new = _drop_weeks(out, outside[WEEK])
+        unplayed = shares_on_unplayed_teams(games, picks).merge(new[WEEK].drop_duplicates(), on=WEEK)
+        note = (f"Yahoo weekly totals {tot.yahoo_total.min():.1f}-{tot.yahoo_total.max():.1f}; "
+                f"{len(unplayed)} shares on teams with no game excluded before rescaling "
+                f"({unplayed.yahoo_pick_pct.sum():.1f} points in "
+                f"{_weeks_str(unplayed)[1] or 'no week'}); those weeks kept")
+        record("R2", out, new, present, note)
+        out = new
+
+    total = out.groupby(WEEK)["yahoo_pick_pct"].transform("sum")
+    out["normalized_pick_pct"] = 100 * out["yahoo_pick_pct"] / total
+    out["train_target"] = out["normalized_pick_pct"] if "R2" in rules else out["yahoo_pick_pct"]
+    out = out.sort_values(["season", "week", "game_id", "side"]).reset_index(drop=True)
+    return out, pd.DataFrame(log, columns=LOG_COLS)
+
+
+def build_variant(games: pd.DataFrame, picks: pd.DataFrame,
+                  rules=GIVEN_RULES) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Raw files -> (R3) -> integrate -> R1/C4/R2. Returns (rows, full rule log)."""
+    log = []
+    if "R3" in rules:
+        games, picks, row = apply_r3(games, picks)
+        log.append(row)
+    joined, _ = integrate(games, picks)
+    rows, post = clean(joined, games, picks, rules)
+    return rows, pd.concat([pd.DataFrame(log, columns=LOG_COLS), post], ignore_index=True)
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_splits(cleaned: pd.DataFrame, out_dir: Path = PROCESSED) -> pd.DataFrame:
+    """Write the four split files (LF line endings) and their SHA-256 hashes.
+    Prints nothing about the test rows beyond counts."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    assigned = pd.Series(0, index=cleaned.index)
+    rows = []
+    for name, rule in SPLITS:
+        mask = rule(cleaned)
+        assigned += mask.astype(int)
+        part = cleaned.loc[mask, SPLIT_COLS]
+        path = out_dir / f"{name}.csv"
+        part.to_csv(path, index=False, lineterminator="\n")
+        rows.append({"split": name, "file": f"data/processed/{name}.csv", "rows": len(part),
+                     "weeks": int(part.groupby(WEEK).ngroups),
+                     "seasons": f"{part.season.min()}-{part.season.max()}",
+                     "sha256": sha256_file(path)})
+    if (assigned != 1).any():
+        raise ValueError(f"{int((assigned != 1).sum())} cleaned rows are not in exactly one split")
+    manifest = pd.DataFrame(rows)
+    manifest.to_csv(out_dir / "split_manifest.csv", index=False, lineterminator="\n")
+    (out_dir / "split_hashes.json").write_text(json.dumps(
+        {r["file"]: r["sha256"] for r in rows}, indent=2) + "\n")
+    return manifest
+
+
+def load_split(name: str, out_dir: Path = PROCESSED, check_hash: bool = True) -> pd.DataFrame:
+    path = out_dir / f"{name}.csv"
+    if check_hash:
+        want = json.loads((out_dir / "split_hashes.json").read_text())[f"data/processed/{name}.csv"]
+        got = sha256_file(path)
+        if got != want:
+            raise ValueError(f"{name}: SHA-256 {got} != recorded {want} "
+                             "(on Windows, check git did not convert LF to CRLF)")
+    return pd.read_csv(path)

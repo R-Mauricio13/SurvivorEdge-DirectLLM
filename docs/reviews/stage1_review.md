@@ -14,6 +14,8 @@ Proof (`stage1_code_audit_*`):
 - Rows touched by the map in the joined table: 368 nflverse rows (STL 96 + SD 112 + OAK 160) and 554 Yahoo rows (those 368 + 186 LAR/WSH).
 
 ## Operations and row counts
+Since Stage 2a, rule R3 runs on both raw files before the join. It removes the 216 nflverse team rows of 2025 W12–18 (108 games) and 0 Yahoo rows. The join therefore starts from 4,067 games / 8,134 team rows, and its nflverse-side loss is 1 row. The table below is the original Stage 1 run, before R3 moved; `stage1_row_counts*.csv` hold the current counts.
+
 | Step | Rows without code map | Rows with code map |
 |---|---|---|
 | raw nflverse games | 4,175 | 4,175 |
@@ -28,7 +30,7 @@ Key checks: 0 duplicate (season, week, team) keys in either input or in the join
 ## Every dropped row
 | Side | Reason | Rows |
 |---|---|---|
-| nflverse only | Yahoo file ends at 2025 Week 11 (Weeks 12–18) | 216 |
+| nflverse only | Yahoo file ends at 2025 Week 11 (Weeks 12–18); now removed by R3 before the join | 216 |
 | nflverse only | Yahoo has no CLE row in 2011 W15 | 1 |
 | Yahoo only | team listed at 0.0% in a week with no game (2021+ byes; 2020 moved games) | 157 |
 | Yahoo only | NE 1.6% in 2020 W5 (DEN–NE moved to W6, `2020_06_DEN_NE`) | 1 |

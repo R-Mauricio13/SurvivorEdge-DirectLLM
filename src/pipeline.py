@@ -20,8 +20,24 @@ def _fit_and_score(train: pd.DataFrame, eval_rows: pd.DataFrame) -> tuple[Baseli
     return model, pred, ev.metrics(scored, "pred")
 
 
+def _counts_with_r3(counts: pd.DataFrame, games_raw, picks_raw, r3: dict) -> pd.DataFrame:
+    """Row counts with R3 (applied to both files before the join) shown first."""
+    pre = pd.DataFrame([
+        ("raw nflverse games", len(games_raw)),
+        ("raw Yahoo rows", len(picks_raw)),
+        ("R3 (before join): nflverse team rows removed, 2025 W12-18", r3["nflverse_team_rows_removed"]),
+        ("R3 (before join): Yahoo rows removed, 2025 W12-18", r3["yahoo_rows_removed"]),
+    ], columns=["step", "rows"])
+    c = counts.replace({"step": {"raw nflverse games": "nflverse games after R3",
+                                 "raw Yahoo rows": "Yahoo rows after R3"}})
+    return pd.concat([pre, c], ignore_index=True)
+
+
 def run_stage1(show: bool = True) -> dict:
-    games, picks = bs.load_raw()
+    games_raw, picks_raw = bs.load_raw()
+    # R3 (a cleaning rule) runs on both files before the join, so the 2025 W12-18
+    # nflverse rows are reported under R3, not as join loss.
+    games, picks, r3 = bs.apply_r3(games_raw, picks_raw)
 
     # Variant A (baseline): join on the raw codes, no reconciliation.
     naive, naive_rep = bs.integrate(games, picks, code_map=None)
@@ -31,8 +47,10 @@ def run_stage1(show: bool = True) -> dict:
     joined, rep = bs.integrate(games, picks, code_map=bs.FRANCHISE_MAP)
     bs.save_integrated(joined, rep)
 
-    schema = bs.schema_lineup(games, picks)
-    audit, audit_checks = bs.code_audit(games, picks, bs.FRANCHISE_MAP)
+    rep["counts"] = _counts_with_r3(rep["counts"], games_raw, picks_raw, r3)
+    naive_rep["counts"] = _counts_with_r3(naive_rep["counts"], games_raw, picks_raw, r3)
+    schema = bs.schema_lineup(games_raw, picks_raw)
+    audit, audit_checks = bs.code_audit(games_raw, picks_raw, bs.FRANCHISE_MAP)  # raw files
     mapped_audit = audit[audit["mapped"]].drop(columns="mapped").reset_index(drop=True)
     ev.save_table(schema, "stage1_schema_lineup")
     ev.save_table(audit.drop(columns="mapped"), "stage1_code_audit_all")
@@ -142,5 +160,158 @@ def run_stage1(show: bool = True) -> dict:
     return out
 
 
+# ====================================================================== Stage 2a
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+FIGS_2A = ev.RESULTS / "figures" / "stage2a"
+
+VARIANTS_2A = [  # name, rules
+    ("no cleaning", ()),
+    ("R1 only", ("R1",)),
+    ("R2 only", ("R2",)),
+    ("R3 only", ("R3",)),
+    ("R1+R2+R3 (all given rules)", ("R1", "R2", "R3")),
+    ("all given + C4 (rejected)", ("R1", "R2", "R3", "C4")),
+]
+
+
+def profile_rows(df: pd.DataFrame, label: str) -> dict:
+    """Nulls, outliers, distribution and correlations of one variant's training rows."""
+    t = df["train_target"]
+    wk = df.groupby(["season", "week"])["train_target"].sum()
+    ml = pd.concat([df["team_closing_moneyline"], df["opponent_closing_moneyline"]])
+    return {
+        "variant": label, "rows": len(df), "weeks": int(wk.size),
+        "null_team_ml": int(df["team_closing_moneyline"].isna().sum()),
+        "null_opp_ml": int(df["opponent_closing_moneyline"].isna().sum()),
+        "null_target": int(t.isna().sum()),
+        "rows_abs_ml_ge_1000": int((df["team_closing_moneyline"].abs() >= 1000).sum()),
+        "ml_min": ml.min(), "ml_max": ml.max(),
+        "weekly_total_min": round(wk.min(), 3), "weekly_total_max": round(wk.max(), 3),
+        "weeks_total_outside_98_102": int((~wk.between(*bs.BAND)).sum()),
+        "weeks_total_not_100": int((wk.sub(100).abs() > 1e-9).sum()),
+        "target_mean": t.mean(), "target_median": t.median(), "target_p99": t.quantile(0.99),
+        "target_max": t.max(), "target_zero_pct": 100 * (t == 0).mean(),
+        "pearson_target_team_ml": t.corr(df["team_closing_moneyline"]),
+        "pearson_target_opp_ml": t.corr(df["opponent_closing_moneyline"]),
+        "spearman_target_team_ml": t.corr(df["team_closing_moneyline"], method="spearman"),
+        "spearman_target_opp_ml": t.corr(df["opponent_closing_moneyline"], method="spearman"),
+    }
+
+
+def _plot_2a(before: pd.DataFrame, after: pd.DataFrame, drops: pd.DataFrame) -> list:
+    FIGS_2A.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(1, 3, figsize=(14, 3.8))
+    for d, lab, c in [(before, "no cleaning", "#C44E52"), (after, "all given rules", "#4C72B0")]:
+        wk = d.groupby(["season", "week"])["train_target"].sum()
+        ax[0].hist(wk.round(6).clip(98, 102), bins=np.linspace(97.975, 102.025, 82), alpha=0.6, label=lab, color=c)
+        ax[1].hist(np.log1p(d["train_target"]), bins=60, alpha=0.5, label=lab, color=c)
+    ax[0].set(title="Weekly total of the training target (2010-2022)", xlabel="weekly total %", ylabel="weeks")
+    ax[0].legend()
+    ax[1].set(title="Training target, log1p scale", xlabel="log1p(share %)", ylabel="team-weeks")
+    ax[1].legend()
+    removed = drops["joined_rows_dropped"] + drops["nflverse_team_rows_removed"]
+    ax[2].bar(drops["rule"], removed, color="#8172B2")
+    for i, v in enumerate(removed):
+        ax[2].text(i, v, str(v), ha="center", va="bottom")
+    ax[2].set(title="Rows removed, each rule alone\n(R3: nflverse team rows before join)", ylabel="rows")
+    fig.tight_layout()
+    p = FIGS_2A / "cleaning_before_after.png"
+    fig.savefig(p, dpi=120)
+    plt.close(fig)
+    return [p]
+
+
+def run_stage2a(show: bool = True, write_split_files: bool = True) -> dict:
+    games, picks = bs.load_raw()
+
+    # Every variant is rebuilt from the raw files, because R3 runs before the join.
+    variants, logs = {}, {}
+    for name, rules in VARIANTS_2A:
+        variants[name], logs[name] = bs.build_variant(games, picks, rules)
+    all_rules = variants["R1+R2+R3 (all given rules)"]
+    all_log = logs["R1+R2+R3 (all given rules)"]
+    c4_alone = bs.build_variant(games, picks, ("C4",))[1]
+    drops_alone = pd.concat([logs["R1 only"], logs["R2 only"], logs["R3 only"], c4_alone],
+                            ignore_index=True)
+    drops_alone.insert(1, "description", drops_alone["rule"].map(bs.RULE_NAMES))
+    ev.save_table(drops_alone, "stage2a_rows_dropped_each_rule_alone")
+    ev.save_table(all_log, "stage2a_rows_dropped_sequential_all_rules")
+
+    # Evaluation rows: the 2023 tuning rows after all given rules (fixed from here on).
+    eval_rows = all_rules[all_rules.season == TUNE_SEASON].reset_index(drop=True)
+    for name, d in variants.items():
+        e = d[d.season == TUNE_SEASON]
+        assert len(e) == len(eval_rows), f"{name}: 2023 rows differ ({len(e)} vs {len(eval_rows)})"
+
+    prof, scores, preds = [], {}, eval_rows[["season", "week", "game_id", "team", "normalized_pick_pct"]].copy()
+    for name, d in variants.items():
+        train = d[d.season.isin(TRAIN_SEASONS)]
+        prof.append(profile_rows(train, name))
+        model = BaselineOLS().fit(train, target="train_target")
+        p = model.predict(eval_rows)
+        preds[f"pred_{name}"] = p
+        scores[name] = {**ev.metrics(eval_rows.assign(pred=p), "pred"),
+                        "train_rows_fit": model.n_fit_rows_, "train_rows_null": model.n_dropped_null_}
+    profiles = pd.DataFrame(prof)
+    ev.save_table(profiles, "stage2a_training_profiles")
+    metrics = pd.DataFrame([{"variant": k, **v} for k, v in scores.items()])
+    ev.save_table(metrics, "stage2a_metrics")
+    preds.to_csv(ev.PREDICTIONS / "stage2a_tuning2023.csv", index=False)
+
+    base = scores["no cleaning"]
+    steps = [
+        ("S2a-01", "R1 alone: " + bs.RULE_NAMES["R1"], "no cleaning", "R1 only", "Y (given rule)"),
+        ("S2a-02", "R2 alone: " + bs.RULE_NAMES["R2"], "no cleaning", "R2 only", "Y (given rule)"),
+        ("S2a-03", "R3 alone: " + bs.RULE_NAMES["R3"], "no cleaning", "R3 only", "Y (given rule)"),
+        ("S2a-04", "All given rules together (R1+R2+R3)", "no cleaning", "R1+R2+R3 (all given rules)", "Y (given rules)"),
+        ("S2a-05", "C4 on top of all given rules: " + bs.RULE_NAMES["C4"],
+         "R1+R2+R3 (all given rules)", "all given + C4 (rejected)",
+         "N (rejected by user: keep those weeks and rescale)"),
+    ]
+    deltas = []
+    for sid, change, b, n, kept in steps:
+        cmp = ev.compare(scores[b], scores[n])
+        deltas.append({"step_id": sid, "baseline": b, "new": n, **cmp})
+        log = ev.log_result(sid, "2a cleaning", change, "tuning 2023", cmp, kept=kept,
+                            notes=f"baseline = '{b}'; model {BaselineOLS.name}; trained 2010-2022")
+    deltas = pd.DataFrame(deltas)
+    ev.save_table(deltas, "stage2a_deltas")
+
+    figs = _plot_2a(variants["no cleaning"][variants["no cleaning"].season.isin(TRAIN_SEASONS)],
+                    all_rules[all_rules.season.isin(TRAIN_SEASONS)], drops_alone)
+
+    manifest = bs.write_splits(all_rules) if write_split_files else None
+    if manifest is not None:
+        ev.save_table(manifest, "stage2a_split_manifest")
+
+    out = {"variants": variants, "drops_alone": drops_alone, "drops_all": all_log,
+           "profiles": profiles, "metrics": metrics, "deltas": deltas, "log": log,
+           "manifest": manifest, "figures": figs}
+    if show:
+        pd.set_option("display.width", 250, "display.max_colwidth", 70)
+        print("== What each rule removes on its own (from the raw files) ==\n",
+              drops_alone.to_string(index=False))
+        print("\n== Rules applied together, in order ==\n", all_log.to_string(index=False))
+        print("\n== Training rows (2010-2022) before/after: nulls, outliers, distribution, correlations ==\n",
+              profiles.set_index("variant").T.to_string())
+        print("\n== Baseline model on tuning 2023 ==\n", metrics.to_string(index=False))
+        print("\n== Deltas (new - baseline) ==\n",
+              ev._fmt(deltas[["step_id", "baseline", "new", "baseline_rmse", "new_rmse", "diff_rmse",
+                              "new_top3_rmse", "diff_top3_rmse", "new_mae", "diff_mae"]]).to_string(index=False))
+        if manifest is not None:
+            print("\n== Split files (counts only; test rows not inspected) ==\n", manifest.to_string(index=False))
+    return out
+
+
 if __name__ == "__main__":
-    run_stage1()
+    import sys
+    stages = sys.argv[1:] or ["1", "2a"]
+    if "1" in stages:
+        run_stage1()
+    if "2a" in stages:
+        run_stage2a()
