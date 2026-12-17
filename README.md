@@ -7,7 +7,7 @@ Predicts the percentage of NFL survivor-pool entries that pick each team each re
 ## Layout
 - `data/raw/`: the two raw files (nflverse games, Yahoo pick shares)
 - `data/processed/`: integrated table, split files and hashes
-- `src/`: `discovery.py`, `build_splits.py`, `models.py`, `evaluate.py`, `pipeline.py` (more added by stage)
+- `src/`: `discovery.py`, `build_splits.py`, `features.py`, `models.py`, `evaluate.py`, `pipeline.py` (more added by stage)
 - `notebooks/survivoredge_pipeline.ipynb`: Colab demo, one section per stage
 - `results/`: `results_log.md`, `decisions_log.md`, `tables/`, `figures/`, `predictions/`
 - `docs/reviews/`: one review per stage
@@ -21,4 +21,5 @@ Locally: `pip install -r requirements.txt`, then `python src/pipeline.py`.
 |---|---|
 | 0 Data discovery | done |
 | 1 Data integration | done |
-| 2a Cleaning (splits written and hashed) | in review |
+| 2a Cleaning (splits written and hashed) | done |
+| 2b Transformation | in review |

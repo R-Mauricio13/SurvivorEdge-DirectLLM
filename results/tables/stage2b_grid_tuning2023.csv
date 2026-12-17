@@ -1,0 +1,25 @@
+feature_set,columns,target_transform,rmse,top3_rmse,mae,rows,weeks,weeks_not_100
+raw,"team_ml, opp_ml, is_home",none,6.321817754172526,18.126161459287566,3.2389461881207713,544,18,0
+raw,"team_ml, opp_ml, is_home",log1p,6.677237650094499,18.853398472658462,3.1177014744079523,544,18,0
+raw,"team_ml, opp_ml, is_home",log_eps0.1,7.710470945912489,20.761977403746904,3.165616027897848,544,18,0
+raw_winsorized,"team_ml_w, opp_ml_w, is_home",none,6.498096074051546,18.234116508902197,3.2583575872602086,544,18,0
+raw_winsorized,"team_ml_w, opp_ml_w, is_home",log1p,6.952859412287601,18.087928501276366,3.10811085583883,544,18,0
+raw_winsorized,"team_ml_w, opp_ml_w, is_home",log_eps0.1,8.490966056030887,21.297524130512826,3.2214099963736302,544,18,0
+raw_plus_ml_within_week,"team_ml, opp_ml, is_home, ml_week_rank, ml_week_z",none,6.19800111474486,17.503255218316607,3.1821995614854846,544,18,0
+raw_plus_ml_within_week,"team_ml, opp_ml, is_home, ml_week_rank, ml_week_z",log1p,6.028663374126036,16.86113359940725,2.859106288034188,544,18,0
+raw_plus_ml_within_week,"team_ml, opp_ml, is_home, ml_week_rank, ml_week_z",log_eps0.1,6.498759233719422,17.510471393264226,2.7410651383187883,544,18,0
+implied,"team_ip, opp_ip, is_home",none,7.284975529828661,21.53360757504862,4.078898650483778,544,18,0
+implied,"team_ip, opp_ip, is_home",log1p,6.4439006529657155,18.919945956503906,3.3830325874855722,544,18,0
+implied,"team_ip, opp_ip, is_home",log_eps0.1,5.843431777277819,16.18174649650396,2.788964757677784,544,18,0
+devig,"win_prob, is_home",none,6.532435879507963,18.9926481479796,3.371450080305692,544,18,0
+devig,"win_prob, is_home",log1p,6.054019765669408,17.421787872438003,3.034484339626661,544,18,0
+devig,"win_prob, is_home",log_eps0.1,5.774744868951457,15.825434642221365,2.707019110899686,544,18,0
+devig_logit,"win_logit, is_home",none,6.46140375618472,18.816425400147246,3.352141578074075,544,18,0
+devig_logit,"win_logit, is_home",log1p,5.952682807758642,17.057602114294543,2.991279033504487,544,18,0
+devig_logit,"win_logit, is_home",log_eps0.1,6.012084066379455,16.224504856041364,2.7042938377348267,544,18,0
+within_week,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home",none,6.137841352660047,17.74002665507123,3.251612133358853,544,18,0
+within_week,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home",log1p,5.719712735118625,16.26945004134639,2.877896592050529,544,18,0
+within_week,"win_prob, week_rank, gap_to_week_max, win_logit_week_z, is_home",log_eps0.1,5.718156378519152,15.484224736483423,2.5997585172436657,544,18,0
+devig_logit_within_week,"win_logit, week_rank, gap_to_week_max, win_logit_week_z, is_home",none,6.183583580670552,17.893264410500198,3.271969777927065,544,18,0
+devig_logit_within_week,"win_logit, week_rank, gap_to_week_max, win_logit_week_z, is_home",log1p,5.726662909171347,16.290372092053214,2.880207355562743,544,18,0
+devig_logit_within_week,"win_logit, week_rank, gap_to_week_max, win_logit_week_z, is_home",log_eps0.1,5.736921181206796,15.505280748561086,2.578677833724573,544,18,0

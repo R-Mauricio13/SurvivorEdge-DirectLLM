@@ -308,10 +308,138 @@ def run_stage2a(show: bool = True, write_split_files: bool = True) -> dict:
     return out
 
 
+
+# ====================================================================== Stage 2b
+
+import features as F
+from models import LinearModel, TARGET_TRANSFORMS
+
+FIGS_2B = ev.RESULTS / "figures" / "stage2b"
+TARGET_TRANSFORMS_2B = ["none", "log1p", "log_eps0.1"]
+
+# Each proposed transformation is ONE change to the baseline (raw moneylines +
+# home flag, untransformed target) and is measured against that same baseline.
+BASELINE_2B = ("raw", "none")
+STEPS_2B = [  # id, change, new (feature set, target)
+    ("S2b-01", "T1 moneylines -> implied win probabilities (with vig)", ("implied", "none")),
+    ("S2b-02", "T2 moneylines -> one de-vigged win probability (sides sum to 1)", ("devig", "none")),
+    ("S2b-03", "T3 moneylines -> logit of the de-vigged win probability", ("devig_logit", "none")),
+    ("S2b-04", "T4 within-week normalization: add moneyline rank in week and within-week z-score",
+     ("raw_plus_ml_within_week", "none")),
+    ("S2b-05", "T5 winsorize moneylines at +/-1000", ("raw_winsorized", "none")),
+    ("S2b-06", "T6 log1p target", ("raw", "log1p")),
+    ("S2b-07", "T7 log(y + 0.1) target", ("raw", "log_eps0.1")),
+]
+def load_train_tune() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Training and tuning splits (hash-checked) with every 2b transformation added."""
+    return (F.add_transformed(bs.load_split("train_2010_2022")),
+            F.add_transformed(bs.load_split("tune_2023")))
+
+
+def _plot_2b(tr: pd.DataFrame) -> list:
+    FIGS_2B.mkdir(parents=True, exist_ok=True)
+    y = tr["normalized_pick_pct"]
+    fig, ax = plt.subplots(1, 4, figsize=(17, 3.8))
+    ax[0].scatter(tr["team_ml"].clip(-1500, 1000), y, s=3, alpha=0.3)
+    ax[0].set(title="Before: share vs raw moneyline\n(clipped to [-1500, 1000])", xlabel="team moneyline", ylabel="share %")
+    ax[1].scatter(tr["win_prob"], y, s=3, alpha=0.3, color="#55A868")
+    ax[1].set(title="After T2: share vs de-vigged win prob", xlabel="win probability")
+    ax[2].scatter(tr["win_prob"], np.log(y + 0.1), s=3, alpha=0.3, color="#C44E52")
+    ax[2].set(title="After T2 + T4b: log(share + 0.1)", xlabel="win probability", ylabel="log(share + 0.1)")
+    ax[3].scatter(tr["week_rank"] + np.random.default_rng(0).uniform(-0.3, 0.3, len(tr)),
+                  np.log(y + 0.1), s=3, alpha=0.3, color="#8172B2")
+    ax[3].set(title="After T3: log(share + 0.1) vs week rank", xlabel="rank of win prob in week (1 = top)")
+    fig.tight_layout()
+    path = FIGS_2B / "transformations_before_after.png"
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+    return [path]
+
+
+def run_stage2b(show: bool = True) -> dict:
+    tr, tu = load_train_tune()
+
+    profile_cols = ["team_ml", "opp_ml", "team_ml_w", "ml_week_rank", "ml_week_z", "team_ip", "opp_ip", "overround", "win_prob", "win_logit",
+                    "week_rank", "gap_to_week_max", "win_logit_week_z"]
+    prof = F.feature_profile(tr, profile_cols, "normalized_pick_pct")
+    prof.insert(1, "stage", ["before (raw)"] * 2 + ["after T5"] + ["after T4"] * 2 + ["after T1"] * 3
+                + ["after T2"] + ["after T3"] + ["within-week of T2 (combination)"] * 3)
+    ev.save_table(prof, "stage2b_feature_profiles_train")
+    tgt = pd.DataFrame([{"target": name, "skew": fwd(tr["normalized_pick_pct"]).skew(),
+                         "min": fwd(tr["normalized_pick_pct"]).min(), "max": fwd(tr["normalized_pick_pct"]).max()}
+                        for name, (fwd, _) in TARGET_TRANSFORMS.items()])
+    ev.save_table(tgt, "stage2b_target_transform_profile_train")
+    edge = tr.loc[(tr["side"] == "home") & (tr["overround"] < 1), ["game_id", "team_ml", "opp_ml", "overround"]]
+    ev.save_table(edge.reset_index(drop=True), "stage2b_games_with_overround_below_1")
+
+    # Grid: every feature set x target transform, same training and tuning rows.
+    grid, preds, models_ = [], tu[["season", "week", "game_id", "team", "normalized_pick_pct"]].copy(), {}
+    for fs, cols in F.FEATURE_SETS.items():
+        for tt in TARGET_TRANSFORMS_2B:
+            m = LinearModel(cols, tt).fit(tr)
+            p = m.predict(tu)
+            preds[f"pred_{fs}__{tt}"] = p
+            models_[(fs, tt)] = m
+            grid.append({"feature_set": fs, "columns": ", ".join(cols), "target_transform": tt,
+                         **ev.metrics(tu.assign(pred=p), "pred"),
+                         "weeks_not_100": ev.weekly_sum_check(preds, f"pred_{fs}__{tt}")})
+    grid = pd.DataFrame(grid)
+    ev.save_table(grid, "stage2b_grid_tuning2023")
+    preds.to_csv(ev.PREDICTIONS / "stage2b_tuning2023.csv", index=False)
+    score = {(r.feature_set, r.target_transform): {"rmse": r.rmse, "top3_rmse": r.top3_rmse, "mae": r.mae,
+                                                   "rows": r.rows, "weeks": r.weeks}
+             for r in grid.itertuples()}
+
+    # Best combination on 2023 (the grid crosses every feature set with every target transform).
+    best = grid.sort_values(["rmse", "top3_rmse"]).iloc[0]
+    final = (best.feature_set, best.target_transform)
+    in_final = {"implied": final[0] == "implied", "devig": final[0] in ("devig", "within_week"),
+                "devig_logit": "logit" in final[0], "raw_plus_ml_within_week": "within_week" in final[0],
+                "raw_winsorized": final[0] == "raw_winsorized"}
+    deltas = []
+    b = BASELINE_2B
+    for sid, change, n in STEPS_2B + [("S2b-08", f"Best combination on 2023: {final[0]} features, "
+                                                f"{final[1]} target", final)]:
+        cmp = ev.compare(score[b], score[n])
+        if sid == "S2b-08":
+            kept = "Y (final 2b)"
+        elif n[1] != "none":
+            kept = "in final stack" if n[1] == final[1] else "N"
+        else:
+            kept = "in final stack" if in_final.get(n[0]) else "N"
+        deltas.append({"step_id": sid, "change": change, "baseline": f"{b[0]} / {b[1]}",
+                       "new": f"{n[0]} / {n[1]}", **cmp, "kept": kept})
+        log = ev.log_result(sid, "2b transformation", change, "tuning 2023", cmp, kept=kept,
+                            notes=f"baseline = raw moneylines + home, untransformed target; "
+                                  f"new = {n[0]} features, {n[1]} target; OLS trained 2010-2022")
+    deltas = pd.DataFrame(deltas)
+    ev.save_table(deltas, "stage2b_deltas")
+    coefs = models_[final].coefficients().rename_axis("term").rename("coef").reset_index()
+    ev.save_table(coefs, "stage2b_final_coefficients")
+    figs = _plot_2b(tr)
+
+    out = {"train": tr, "tune": tu, "profiles": prof, "target_profile": tgt, "grid": grid,
+           "deltas": deltas, "coefs": coefs, "final": final, "log": log, "figures": figs, "overround_below_1": edge}
+    if show:
+        pd.set_option("display.width", 250, "display.max_colwidth", 90)
+        print("== Training features before/after (nulls, range, skew, outliers, correlations) ==\n",
+              prof.round(3).to_string(index=False))
+        print("\n== Training target under each transform ==\n", tgt.round(3).to_string(index=False))
+        print("\n== Games where the two moneylines imply less than 100% (no margin) ==\n", edge.to_string(index=False))
+        print("\n== Grid on tuning 2023 (544 rows) ==\n",
+              grid.drop(columns=["columns", "rows", "weeks"]).round(4).to_string(index=False))
+        print("\n== Logged steps (new - baseline) ==\n",
+              ev._fmt(deltas[["step_id", "baseline", "new", "baseline_rmse", "new_rmse", "diff_rmse",
+                              "new_top3_rmse", "diff_top3_rmse", "new_mae", "diff_mae", "kept"]]).to_string(index=False))
+        print("\n== Final 2b model coefficients ==\n", coefs.round(4).to_string(index=False))
+    return out
+
 if __name__ == "__main__":
     import sys
-    stages = sys.argv[1:] or ["1", "2a"]
+    stages = sys.argv[1:] or ["1", "2a", "2b"]
     if "1" in stages:
         run_stage1()
     if "2a" in stages:
         run_stage2a()
+    if "2b" in stages:
+        run_stage2b()
