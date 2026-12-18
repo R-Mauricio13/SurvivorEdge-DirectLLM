@@ -278,6 +278,8 @@ def check_2026(root: Path = ROOT) -> list[dict]:
         _check(out, g, "2026 predictions present", "predict_2026_freeze.json", "missing", False)
         return out
     fz = json.loads(fz_path.read_text())
+    for k in ("rows_file", "predictions_file"):   # stored paths are POSIX; accept a Windows-written file too
+        fz[k] = fz[k].replace("\\", "/")
     games = pd.read_csv(root / "data" / "raw" / "nflverse_2026_weeks_01_09.csv")
     rows = pd.read_csv(root / fz["rows_file"])
     pred = pd.read_csv(root / fz["predictions_file"])

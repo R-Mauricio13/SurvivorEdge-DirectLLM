@@ -82,8 +82,8 @@ group,check,expected,observed,pass
 5 final model,Stage 3 final = logged final row S3-08,0,0.0e+00,True
 5 final model,S4-01: stage4_test_results table = recomputed,True,True,True
 5 final model,S4-02: stage4_test_results table = recomputed,True,True,True
-6 2026 predictions,data\processed\predict_2026_w01_09.csv SHA-256 = frozen value,472da149035bb7cb…,472da149035bb7cb…,True
-6 2026 predictions,results\predictions\predict_2026_w01_09.csv SHA-256 = frozen value,d2b4c8ff4c2354dd…,d2b4c8ff4c2354dd…,True
+6 2026 predictions,data/processed/predict_2026_w01_09.csv SHA-256 = frozen value,472da149035bb7cb…,472da149035bb7cb…,True
+6 2026 predictions,results/predictions/predict_2026_w01_09.csv SHA-256 = frozen value,d2b4c8ff4c2354dd…,d2b4c8ff4c2354dd…,True
 6 2026 predictions,rows = 2 per raw 2026 game,272,272,True
 6 2026 predictions,every raw game has both teams,True,True,True
 6 2026 predictions,"unique (season, week, team)",0,0,True

@@ -2,9 +2,9 @@
   "raw_2026_sha256": "ae5dd755f25e153a3ed07cb3c5796e9b39b111a9727476ff6fde1b6c34428a0d",
   "protocol_sha256": "9a584498bf78c1b9768a616269648e2d1d1f4e6253954178833e4f95b0164803",
   "frozen_model_sha256_lf": "dc69e5af03470b5b0c25c28eb2288ef9c01a3d9db34a218f2918c93217b680b5",
-  "rows_file": "data\\processed\\predict_2026_w01_09.csv",
+  "rows_file": "data/processed/predict_2026_w01_09.csv",
   "rows_sha256": "472da149035bb7cb389ddfbd07bebdf23c6b2d7c94158352149eaacb2c364ada",
-  "predictions_file": "results\\predictions\\predict_2026_w01_09.csv",
+  "predictions_file": "results/predictions/predict_2026_w01_09.csv",
   "predictions_sha256": "d2b4c8ff4c2354dd0867b469467ed652e23e6c23e7bb01a66b01564cc5214c76",
   "rows": 272,
   "weeks": 9

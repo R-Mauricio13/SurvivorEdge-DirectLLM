@@ -1456,8 +1456,8 @@ def run_predict_2026(show: bool = True) -> dict:
     diag = pd.DataFrame(diag)
     ev.save_table(diag, "predict_2026_prior_approximation_check")
     freeze = {"raw_2026_sha256": RAW_2026_SHA256, "protocol_sha256": PROTOCOL_2026_SHA256,
-              "frozen_model_sha256_lf": FROZEN_MODEL_SHA256, "rows_file": str(ROWS_2026_FILE.relative_to(ev.ROOT)),
-              "rows_sha256": rows_hash, "predictions_file": str(PRED_2026_FILE.relative_to(ev.ROOT)),
+              "frozen_model_sha256_lf": FROZEN_MODEL_SHA256, "rows_file": ROWS_2026_FILE.relative_to(ev.ROOT).as_posix(),
+              "rows_sha256": rows_hash, "predictions_file": PRED_2026_FILE.relative_to(ev.ROOT).as_posix(),
               "predictions_sha256": pred_hash, "rows": len(d), "weeks": int(d.groupby(WEEK_KEY).ngroups)}
     (ev.PREDICTIONS / "predict_2026_freeze.json").write_text(json.dumps(freeze, indent=2) + "\n", newline="\n")
     out = {"predictions": d, "summary": summ, "approximation": diag, "freeze": freeze}
