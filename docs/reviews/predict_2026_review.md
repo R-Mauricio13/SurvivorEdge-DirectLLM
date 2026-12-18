@@ -1,4 +1,4 @@
-# 2026 Weeks 1–9 review: frozen predictions (no scores yet)
+# 2026 Weeks 1–9 review: frozen predictions, then scored
 
 Code: `src/pipeline.py` (`run_predict_2026`, `build_rows_2026`, `predict_recursive`). Protocol: `docs/predict_2026_protocol.md`, hashed before predicting.
 Outputs:
@@ -60,3 +60,32 @@ Tool = the team with the highest expected share of the pot (pool of 1,000 other 
 
 ## When 2026 shares become available
 Score `pred_final` against `pred_baseline` once, with RMSE, top-3 RMSE, MAE and week-level CIs, as in Stage 4, without changing the model or the predictions. Week 1 is a clean test of the model. Weeks 2–9 also test the recursive prior usage.
+
+## Scored (Yahoo 2026 shares received after the predictions were frozen)
+- **File:** `data/raw/yahoo_2026_weeks_01_09.csv`, SHA-256 `d4c0fbc0b9d10b25675d94b7f5bd80dc7b666b014f89082945766bed49c785e8`. It's byte-identical to the teammate repo's copy, as are the other three raw files.
+- **Rows:** 288 Yahoo rows. 272 match a game, exactly the frozen prediction rows; 16 are bye teams at 0.0%. Weekly totals are 99.8–100.2, rescaled by R2. LAR and WSH map to LA and WAS.
+- **Test split:** `data/processed/test_2026_w01_09.csv`, built with R1–R3. SHA-256 `cc3d21145a997dd6…` (the full value is in `results/results_log.csv`, S4-03).
+
+**Pre-registered test (S4-03):** the frozen predictions, unchanged since commit `e7649ee`.
+
+| Metric | Baseline (Stage 2c final) | Final model | Diff | 95% CI (weeks) |
+|---|---|---|---|---|
+| RMSE | 4.2889 | 3.2141 | −1.0748 | [−1.4627, −0.6124] |
+| Top-3 RMSE | 12.2696 | 8.8213 | −3.4483 | [−4.7052, −1.9036] |
+| MAE | 2.0912 | 1.5096 | −0.5816 | |
+
+**Same models, prior usage from the actual earlier-week shares (S4-04):** RMSE 4.2204 → 3.2940 (−0.9264, CI [−1.3822, −0.3628]). The recursive version scored slightly better on 2026, as it did on 2023 and 2024 (D4-09).
+
+**Every stage on the same 272 rows (S4-05..S4-08):** each stage's final model is refit on 2010–2022, and its logged 2023 RMSE is reproduced to 1e-9 first.
+
+| Stage | 2026 RMSE | Change vs raw | 2023 RMSE |
+|---|---|---|---|
+| 1 Integration (raw baseline) | 6.5169 | +0.0000 | 6.3216 |
+| 2a Cleaning | 6.5176 | +0.0007 | 6.3218 |
+| 2b Transformation | 4.5675 | −1.9493 | 5.7182 |
+| 2c Feature selection | 4.2204 | −2.2965 | 4.9140 |
+| 3 Modeling (final) | 3.2940 | −3.2229 | 3.8123 |
+
+**2026 compared with the other test sets:** the final model's 2026 RMSE (3.2141) is in line with 2024 (3.6307) and 2025 (3.2976). The gain over the baseline (−1.07) is the largest of the three test sets. Nothing was tuned on 2026.
+
+**Tool on 2026** (frozen predictions, no team reused, pool of 1,000): the Week 1 pick, LAC, lost. LAC was also the most-picked team, at 31.9% of entries. The tool's picks for Weeks 2–5 and 7–9 won, and its Week 6 pick lost. See `showcase.tool_season_2026()`.

@@ -58,6 +58,7 @@ EXPECTED_SPLITS = {
 EXPECTED_RAW = {
     "nflverse_regular_season_2010_2025.csv": "2183baf57f2170e341517043ebbfd4a823cbad2d980757888dba328db0ccb89a",
     "nflverse_2026_weeks_01_09.csv": "ae5dd755f25e153a3ed07cb3c5796e9b39b111a9727476ff6fde1b6c34428a0d",
+    "yahoo_2026_weeks_01_09.csv": "d4c0fbc0b9d10b25675d94b7f5bd80dc7b666b014f89082945766bed49c785e8",
     "yahoo_reported_pick_shares_2010_2025.csv": "70819f14b0eecaa637bc67d25361243e7bdf5c2780dc5f3b14a839448711b379",
 }
 SPLIT_COLS = ["season", "week", "game_id", "team", "opponent", "side", "team_closing_moneyline",
@@ -66,6 +67,8 @@ SPLIT_COLS = ["season", "week", "game_id", "team", "opponent", "side", "team_clo
 # Which saved prediction columns each results-log row compares: (file, baseline column, new column).
 S1, S2A, S2B, S2C, S3 = ("stage1_tuning2023.csv", "stage2a_tuning2023.csv", "stage2b_tuning2023.csv",
                          "stage2c_tuning2023.csv", "stage3_tuning2023.csv")
+T26 = "stage4_test_2026_w01_09.csv"
+TEST_2026_SHA256 = "cc3d21145a997dd6"   # first 16 hex digits; full value checked against the results-log note
 LOG_MAP = {
     "S1-01": (S1, "pred_raw_codes", "pred_franchise_map"),
     "S2a-01": (S2A, "pred_no cleaning", "pred_R1 only"),
@@ -89,9 +92,16 @@ LOG_MAP = {
     "S4-02": ("stage4_test_2025_w01_11.csv", "pred_baseline", "pred_final"),
     "S5-01": ("stage4_test_2024.csv", "pred_baseline", "pred_final"),
     "S5-02": ("stage4_test_2025_w01_11.csv", "pred_baseline", "pred_final"),
+    "S4-03": (T26, "pred_frozen_baseline", "pred_frozen_final"),
+    "S4-04": (T26, "pred_stage2c", "pred_stage3"),
+    "S4-05": (T26, "pred_stage1", "pred_stage2a"),
+    "S4-06": (T26, "pred_stage1", "pred_stage2b"),
+    "S4-07": (T26, "pred_stage1", "pred_stage2c"),
+    "S4-08": (T26, "pred_stage1", "pred_stage3"),
 }
 EVAL_SPLIT = {S1: "tune_2023", S2A: "tune_2023", S2B: "tune_2023", S2C: "tune_2023", S3: "tune_2023",
-              "stage4_test_2024.csv": "test_2024", "stage4_test_2025_w01_11.csv": "test_2025_w01_11"}
+              "stage4_test_2024.csv": "test_2024", "stage4_test_2025_w01_11.csv": "test_2025_w01_11",
+              T26: "test_2026_w01_09"}
 
 
 # ------------------------------------------------------------------ metrics (re-implemented)
@@ -288,6 +298,16 @@ def check_2026(root: Path = ROOT) -> list[dict]:
         dev = float((pred.groupby(WEEK)[c].sum() - 100).abs().max())
         _check(out, g, f"{c} sums to 100 per week", f"<= {SUM_TOL}", f"{dev:.1e}", dev <= SUM_TOL)
         _check(out, g, f"{c} non-negative", 0, int((pred[c] < 0).sum()), (pred[c] >= 0).all())
+    tpath = root / "data" / "processed" / "test_2026_w01_09.csv"
+    if tpath.exists():
+        t = pd.read_csv(tpath)
+        h = sha256(tpath)
+        _check(out, g, "test_2026_w01_09.csv SHA-256", TEST_2026_SHA256 + "…", h[:16] + "…", h.startswith(TEST_2026_SHA256))
+        _check(out, g, "2026 test rows = frozen prediction rows", len(rows), len(t),
+               len(t) == len(rows) and t[KEY].merge(rows[KEY], how="outer", indicator=True)._merge.eq("both").all())
+        _check(out, g, "2026 test columns = the agreed split columns", SPLIT_COLS, list(t.columns), list(t.columns) == SPLIT_COLS)
+        dev = float((t.groupby(WEEK)[TARGET].sum() - 100).abs().max())
+        _check(out, g, "2026 target sums to 100 per week", f"<= {SUM_TOL}", f"{dev:.1e}", dev <= SUM_TOL)
     return out
 
 
@@ -325,7 +345,7 @@ def run_checks(root: Path = ROOT, show: bool = True, save: bool = True) -> dict:
 
 # ------------------------------------------------------------------ fresh rebuild
 
-GENERATED = ["data/processed/predict_2026_w01_09.csv", "results/predictions/predict_2026_freeze.json",
+GENERATED = ["data/processed/predict_2026_w01_09.csv", "data/processed/test_2026_w01_09.csv", "results/predictions/predict_2026_freeze.json",
              "data/processed/train_2010_2022.csv", "data/processed/tune_2023.csv", "data/processed/test_2024.csv",
              "data/processed/test_2025_w01_11.csv", "data/processed/split_manifest.csv", "results/final_model.json",
              "results/results_log.csv", "results/results_log.md"]
@@ -380,7 +400,7 @@ def run_fresh(root: Path = ROOT, keep: bool = False, show: bool = True) -> dict:
         shutil.rmtree(work / d, ignore_errors=True)
     removed_ok = not any((work / f).exists() for f in GENERATED)
 
-    nb = nbformat.read(work / "notebooks" / "survivoredge_pipeline.ipynb", as_version=4)
+    nb = nbformat.read(work / "notebooks" / "survivoredge_full_pipeline.ipynb", as_version=4)
     # The fresh run must not call the fresh run again.
     nb.cells = [c for c in nb.cells if "run_fresh(" not in c.source]
     t0 = time.perf_counter()

@@ -9,6 +9,7 @@ group,check,expected,observed,pass
 1 hashes,test_2025_w01_11 manifest hash = Stage 2a hash,ec57ba84b1428168…,ec57ba84b1428168…,True
 1 hashes,raw nflverse_regular_season_2010_2025.csv SHA-256,2183baf57f2170e3…,2183baf57f2170e3…,True
 1 hashes,raw nflverse_2026_weeks_01_09.csv SHA-256,ae5dd755f25e153a…,ae5dd755f25e153a…,True
+1 hashes,raw yahoo_2026_weeks_01_09.csv SHA-256,d4c0fbc0b9d10b25…,d4c0fbc0b9d10b25…,True
 1 hashes,raw yahoo_reported_pick_shares_2010_2025.csv SHA-256,70819f14b0eecaa6…,70819f14b0eecaa6…,True
 2 split contents,train_2010_2022 columns,the 10 agreed columns in order,same,True
 2 split contents,train_2010_2022 rows / weeks,6654 / 221,6654 / 221,True
@@ -71,6 +72,10 @@ group,check,expected,observed,pass
 3 predictions,stage4_test_2025_w01_11.csv: target = split target,<= 1e-12 (CSV round trip),3.6e-15,True
 3 predictions,stage4_test_2025_w01_11.csv: all 2 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 1.4e-14,True
 3 predictions,stage4_test_2025_w01_11.csv: no negative predicted shares,0,0,True
+3 predictions,stage4_test_2026_w01_09.csv: rows = test_2026_w01_09 rows,272,272 (0 unmatched),True
+3 predictions,stage4_test_2026_w01_09.csv: target = split target,<= 1e-12 (CSV round trip),0.0e+00,True
+3 predictions,stage4_test_2026_w01_09.csv: all 7 prediction columns sum to 100 per week,|sum-100| <= 1e-06,max 2.8e-14,True
+3 predictions,stage4_test_2026_w01_09.csv: no negative predicted shares,0,0,True
 5 final model,final_model.json tuning rmse = recomputed,3.812308,3.812308,True
 5 final model,final_model.json tuning top3_rmse = recomputed,10.041141,10.041141,True
 5 final model,final_model.json tuning mae = recomputed,1.693132,1.693132,True
@@ -88,6 +93,10 @@ group,check,expected,observed,pass
 6 2026 predictions,pred_final non-negative,0,0,True
 6 2026 predictions,pred_baseline sums to 100 per week,<= 1e-06,1.4e-14,True
 6 2026 predictions,pred_baseline non-negative,0,0,True
+6 2026 predictions,test_2026_w01_09.csv SHA-256,cc3d21145a997dd6…,cc3d21145a997dd6…,True
+6 2026 predictions,2026 test rows = frozen prediction rows,272,272,True
+6 2026 predictions,2026 test columns = the agreed split columns,"['season', 'week', 'game_id', 'team', 'opponent', 'side', 'team_closing_moneyline', 'opponent_closing_moneyline', 'yahoo_pick_pct', 'normalized_pick_pct']","['season', 'week', 'game_id', 'team', 'opponent', 'side', 'team_closing_moneyline', 'opponent_closing_moneyline', 'yahoo_pick_pct', 'normalized_pick_pct']",True
+6 2026 predictions,2026 target sums to 100 per week,<= 1e-06,0.0e+00,True
 4 metrics,"S1-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,9.5e-16,True
 4 metrics,"S2a-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
 4 metrics,"S2a-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
@@ -126,3 +135,9 @@ group,check,expected,observed,pass
 4 metrics,"S4-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
 4 metrics,"S5-01: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
 4 metrics,"S5-02: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,1.8e-15,True
+4 metrics,"S4-03: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,2.2e-16,True
+4 metrics,"S4-04: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,4.4e-16,True
+4 metrics,"S4-05: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S4-06: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S4-07: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
+4 metrics,"S4-08: logged baseline/new/diff (RMSE, top-3, MAE) = recomputed",<= 1e-09,3.6e-15,True
